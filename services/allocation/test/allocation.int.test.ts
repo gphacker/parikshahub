@@ -4,6 +4,7 @@ import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { makeEnvelope, setFault, signToken, STREAMS, type Clock } from '@ph/shared';
 import { start, type Started } from '../src/app.js';
+import { demoCentres, ensureDemoCentres } from '../src/demoCentres.js';
 
 const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379');
 const realClock: Clock = { now: () => new Date(), set: async () => {}, close: async () => {} };
@@ -144,5 +145,24 @@ describe('allocation service', () => {
     const { run } = await runToEnd('VERIFY');
     expect(run.status).toBe('VERIFIED');
     expect(run.outputHash).toBe(active[0]!.output_hash);
+  });
+
+  it('lists recent runs newest first for the ops page', async () => {
+    const res = await request(svc.app).get('/runs').set('Authorization', `Bearer ${await opsToken()}`).expect(200);
+    expect(res.body.runs.length).toBeGreaterThanOrEqual(2);
+    expect(res.body.runs[0]).toMatchObject({ runId: expect.any(String), mode: 'VERIFY', status: 'VERIFIED' });
+    const times = res.body.runs.map((r: { createdAt: string }) => r.createdAt);
+    expect([...times].sort().reverse()).toEqual(times);
+  });
+});
+
+describe('demo centres', () => {
+  it('loads once when the API and the worker start together on an empty database', async () => {
+    await svc.db.execute(sql`TRUNCATE allocation.centre_shift, allocation.district_nearest`);
+
+    await Promise.all([ensureDemoCentres(svc.db), ensureDemoCentres(svc.db), ensureDemoCentres(svc.db)]);
+
+    const [row] = await rows<{ n: string }>(sql`SELECT count(*) AS n FROM allocation.centre_shift`);
+    expect(Number(row!.n)).toBe(demoCentres().length);
   });
 });

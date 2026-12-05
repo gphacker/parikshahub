@@ -138,6 +138,7 @@ services:
       ALLOCATION_URL: http://allocation:3000
       HUB_SIM_URL: http://hub-sim:3000
       SCORING_URL: http://scoring:3000
+      EDGE_URL: http://edge:80
       TEST_ADMIN_DATABASE_URL: postgres://ph_admin:${PG_ADMIN_PASSWORD:-ph-admin-local-only}@postgres:5432/ph_test
       TEST_REDIS_URL: redis://redis:6379/1
     depends_on:
@@ -153,6 +154,61 @@ services:
       hub-sim: { condition: service_healthy }
       scoring: { condition: service_healthy }
       scoring-worker: { condition: service_healthy }
+      edge: { condition: service_healthy }
+      seed: { condition: service_completed_successfully }
+
+  # One-shot demo data on `docker compose up`: 5 000 applicants through allocation, admit cards, sheets and two keys.
+  # Idempotent (skips once the exam has an active allocation). Watch it with `docker compose logs -f seed`.
+  seed:
+    image: parikshahub-app:local
+    build: { context: ., dockerfile: docker/Dockerfile }
+    entrypoint: ["node", "runner/dist/cli.js", "demo-seed", "--scale", "5000"]
+    restart: "no"
+    volumes:
+      - secrets:/secrets:ro
+    environment:
+      <<: *infra-env
+      SERVICE_NAME: seed
+      DATABASE_URL: postgres://runner_ro:runner_ro@postgres:5432/ph
+      REGISTRATION_URL: http://registration:3000
+      PAYMENTS_URL: http://payments:3000
+      GATEWAY_SIM_URL: http://gateway-sim:3000
+      ALLOCATION_URL: http://allocation:3000
+      HUB_SIM_URL: http://hub-sim:3000
+      SCORING_URL: http://scoring:3000
+    depends_on:
+      registration: { condition: service_healthy }
+      payments: { condition: service_healthy }
+      gateway-sim: { condition: service_healthy }
+      allocation: { condition: service_healthy }
+      allocation-worker: { condition: service_healthy }
+      admit-cards: { condition: service_healthy }
+      admitcard-worker: { condition: service_healthy }
+      scanning: { condition: service_healthy }
+      ingest-worker: { condition: service_healthy }
+      hub-sim: { condition: service_healthy }
+      scoring: { condition: service_healthy }
+      scoring-worker: { condition: service_healthy }
+
+  # Web UI and API gateway: http://localhost:8080
+  edge:
+    build: { context: ., dockerfile: docker/Dockerfile, target: edge }
+    image: parikshahub-edge:local
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      registration: { condition: service_healthy }
+      payments: { condition: service_healthy }
+      allocation: { condition: service_healthy }
+      admit-cards: { condition: service_healthy }
+      scanning: { condition: service_healthy }
+      scoring: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
 
   hub-sim:
     <<: *app

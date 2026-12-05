@@ -1,6 +1,6 @@
 import { expectStatus } from '../client.js';
 import type { Ctx } from '../ctx.js';
-import { seedApplicants } from '../seed.js';
+import { seedApplicants, type SeedOptions } from '../seed.js';
 import type { Scenario } from './types.js';
 
 const BULK_CHUNK = 5000;
@@ -16,12 +16,22 @@ async function eligibleCount(ctx: Ctx): Promise<number> {
   return Number((await ctx.db.query<{ n: string }>(ELIGIBLE_SQL)).rows[0]!.n);
 }
 
+/** Centre capacity multiplier: 1.25x the eligible applicants, clamped. The floor keeps small scenario runs roomy. */
+export function capacityFactor(eligible: number, baseCapacity: number, minFactor = MIN_CAPACITY_FACTOR): number {
+  return Math.min(MAX_CAPACITY_FACTOR, Math.max(minFactor, (eligible * CAPACITY_HEADROOM) / baseCapacity));
+}
+
+export interface SizingOptions {
+  /** Lower clamp on the capacity factor; the demo lifts it so seats spread across all three shifts. */
+  minCapacityFactor?: number;
+}
+
 /** Sizes the demo centres so every eligible applicant fits with headroom (the database may hold earlier runs' applicants). */
-async function sizeCentres(ctx: Ctx, eligible: number): Promise<number> {
+async function sizeCentres(ctx: Ctx, eligible: number, { minCapacityFactor }: SizingOptions): Promise<number> {
   const put = (capacityFactor: number) =>
     ctx.api.allocation.request<{ totalCapacity: number }>('PUT', '/admin/centres', { capacityFactor }).then((r) => expectStatus(r, [200], 'size centres').body);
   const base = await put(1);
-  const factor = Math.min(MAX_CAPACITY_FACTOR, Math.max(MIN_CAPACITY_FACTOR, (eligible * CAPACITY_HEADROOM) / base.totalCapacity));
+  const factor = capacityFactor(eligible, base.totalCapacity, minCapacityFactor);
   return factor === 1 ? base.totalCapacity : (await put(factor)).totalCapacity;
 }
 
@@ -40,12 +50,12 @@ async function runToEnd(ctx: Ctx, mode: 'FINALISE' | 'VERIFY', timeoutMs: number
 }
 
 /** Registers n applicants, clears their fees, sizes centres and runs FINALISE then VERIFY. Shared by later scenarios. */
-export async function seedAndAllocate(ctx: Ctx, n: number): Promise<{ finalRun: string; verifyRun: string }> {
+export async function seedAndAllocate(ctx: Ctx, n: number, seedOpts: SeedOptions = {}, sizing: SizingOptions = {}): Promise<{ ids: string[]; finalRun: string; verifyRun: string }> {
   const waitMs = BASE_WAIT_MS + n * WAIT_MS_PER_APPLICANT;
   const started = Date.now();
   const before = await eligibleCount(ctx);
 
-  const ids = await seedApplicants(ctx, n);
+  const ids = await seedApplicants(ctx, n, seedOpts);
   for (let i = 0; i < ids.length; i += BULK_CHUNK) {
     const res = await ctx.api.payments.request('POST', '/admin/fees/bulk-waive', { applicantIds: ids.slice(i, i + BULK_CHUNK) }, { timeoutMs: 120_000 });
     expectStatus(res, [200], 'bulk waive');
@@ -53,7 +63,7 @@ export async function seedAndAllocate(ctx: Ctx, n: number): Promise<{ finalRun: 
   const target = before + n;
   await ctx.waitFor('all applicants eligible for allocation', async () => ((await eligibleCount(ctx)) >= target ? true : undefined), waitMs);
   const seeded = Date.now();
-  const totalCapacity = await sizeCentres(ctx, target);
+  const totalCapacity = await sizeCentres(ctx, target, sizing);
 
   const finalRun = await runToEnd(ctx, 'FINALISE', waitMs);
   const verifyRun = await runToEnd(ctx, 'VERIFY', waitMs);
@@ -61,7 +71,7 @@ export async function seedAndAllocate(ctx: Ctx, n: number): Promise<{ finalRun: 
     { applicants: target, totalCapacity, finalRun, verifyRun, seedMs: seeded - started, allocateMs: Date.now() - seeded, totalMs: Date.now() - started },
     'seed and allocate timings',
   );
-  return { finalRun, verifyRun };
+  return { ids, finalRun, verifyRun };
 }
 
 /** Scenario 2: register the cohort, clear fees, allocate seats, then prove the allocation reproduces. */

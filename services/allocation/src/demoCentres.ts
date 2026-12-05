@@ -48,9 +48,17 @@ export function ringNearest(): Record<string, string[]> {
   );
 }
 
-export async function loadDemoCentres(db: Db, capacityFactor = 1): Promise<{ centreShifts: number; totalCapacity: number }> {
+/** Serialises demo-centre writes: the API and the worker both ensure centres at start. */
+const DEMO_CENTRES_LOCK = 7_310_001;
+
+async function replaceDemoCentres(db: Db, capacityFactor: number, onlyIfEmpty: boolean): Promise<{ centreShifts: number; totalCapacity: number }> {
   const rows = demoCentres(capacityFactor);
   await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${DEMO_CENTRES_LOCK})`);
+    if (onlyIfEmpty) {
+      const [row] = (await tx.execute<{ n: string }>(sql`SELECT count(*) AS n FROM allocation.centre_shift`)).rows;
+      if (Number(row!.n) > 0) return;
+    }
     await tx.delete(centreShift);
     await tx.delete(districtNearest);
     await tx.insert(centreShift).values(rows);
@@ -59,7 +67,10 @@ export async function loadDemoCentres(db: Db, capacityFactor = 1): Promise<{ cen
   return { centreShifts: rows.length, totalCapacity: rows.reduce((sum, r) => sum + r.capacity, 0) };
 }
 
+export async function loadDemoCentres(db: Db, capacityFactor = 1): Promise<{ centreShifts: number; totalCapacity: number }> {
+  return replaceDemoCentres(db, capacityFactor, false);
+}
+
 export async function ensureDemoCentres(db: Db): Promise<void> {
-  const [row] = (await db.execute<{ n: string }>(sql`SELECT count(*) AS n FROM allocation.centre_shift`)).rows;
-  if (Number(row!.n) === 0) await loadDemoCentres(db);
+  await replaceDemoCentres(db, 1, true);
 }

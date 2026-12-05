@@ -5,6 +5,8 @@ import type { Ctx } from './ctx.js';
 export interface SeedOptions {
   /** Force every applicant's waiver flag (e.g. a scenario that must pay). Default: 5 % waived. */
   waiverEligible?: boolean;
+  /** A fixed date of birth for some applicants (the demo candidate's login is documented). */
+  dob?: (index: number) => string | undefined;
 }
 
 const BULK_CHUNK = 5000;
@@ -28,9 +30,10 @@ export function makeApplicant(rand: () => number, index: number, opts: SeedOptio
   const needsGroundFloor = rand() < GROUND_FLOOR_RATE;
   const needsScribe = needsGroundFloor && rand() < SCRIBE_RATE_OF_GROUND_FLOOR;
   const waiverEligible = opts.waiverEligible ?? rand() < WAIVER_RATE;
+  const randomDob = new Date(DOB_FROM_MS + Math.floor(rand() * DOB_SPAN_DAYS) * DAY_MS).toISOString().slice(0, 10);
   return {
     name: `Applicant ${index + 1}`,
-    dob: new Date(DOB_FROM_MS + Math.floor(rand() * DOB_SPAN_DAYS) * DAY_MS).toISOString().slice(0, 10),
+    dob: opts.dob?.(index) ?? randomDob,
     districtPrefs: pickDistricts(rand),
     needsGroundFloor,
     needsScribe,

@@ -10,17 +10,17 @@ const DROPPED_Q = 42;
 const BASE_WAIT_MS = 120_000;
 const WAIT_MS_PER_SHEET = 60;
 
-type Shift = (typeof SHIFTS)[number];
+export type Shift = (typeof SHIFTS)[number];
 type Item = { shift: Shift; qNo: number; correct: string[]; dropped: boolean };
 
 const nextOption = (o: string) => OPTIONS[(OPTIONS.indexOf(o) + 1) % OPTIONS.length]!;
 
-function provisionalKey(): Item[] {
+export function provisionalKey(): Item[] {
   return SHIFTS.flatMap((shift) => [...demoAnswerKey(shift)].map((c, q) => ({ shift, qNo: q + 1, correct: [c], dropped: false })));
 }
 
 /** Shift 1: three answers move to the next option. Shift 2: Q42 is dropped. Shift 3 unchanged. */
-function revisedKey(): Item[] {
+export function revisedKey(): Item[] {
   return provisionalKey().map((i) => {
     if (i.shift === 1 && CHANGED_Q.includes(i.qNo)) return { ...i, correct: [nextOption(i.correct[0]!)] };
     if (i.shift === 2 && i.qNo === DROPPED_Q) return { ...i, dropped: true };
@@ -28,7 +28,7 @@ function revisedKey(): Item[] {
   });
 }
 
-async function publishAndWait(ctx: Ctx, kind: string, reason: string, items: Item[], waitMs: number) {
+export async function publishAndWait(ctx: Ctx, kind: string, reason: string, items: Item[], waitMs: number) {
   const res = expectStatus(await ctx.api.scoring.request<{ version: number; runId: string }>('POST', '/key-sets', { kind, reason, items }), [201], `publish ${kind} key`);
   const run = await ctx.waitFor(
     `${kind} recompute`,
@@ -41,6 +41,35 @@ async function publishAndWait(ctx: Ctx, kind: string, reason: string, items: Ite
   if (run.status !== 'DONE') throw new Error(`${kind} recompute ended ${run.status}: ${run.reason}`);
   ctx.log.info({ kind, ...res.body }, 'recompute done');
   return res.body;
+}
+
+/** Uploads the sheets through hub HUB01 and waits until scoring has projected every one (candidate ids share `prefix`). */
+export async function uploadAndProject(ctx: Ctx, batchId: string, sheets: Array<{ candidateId: string; shift: Shift }>, prefix: string, waitMs: number): Promise<void> {
+  const n = sheets.length;
+  const hubRun = expectStatus(
+    await ctx.sims.hub.request<{ runId: string }>('POST', '/admin/runs', { hubId: 'HUB01', batchId, seed: ctx.seed, sheets, correctRate: 0.7 }),
+    [201],
+    'start hub run',
+  ).body.runId;
+  const uploaded = await ctx.waitFor(
+    'hub upload',
+    async () => {
+      const r = (await ctx.sims.hub.request<{ state: string; uploaded: number; skipped: number }>('GET', `/admin/runs/${hubRun}`)).body;
+      return r.state === 'RUNNING' ? undefined : r;
+    },
+    waitMs,
+  );
+  if (uploaded.state !== 'DONE' || uploaded.uploaded + uploaded.skipped !== n) throw new Error(`hub upload ended ${uploaded.state} with ${uploaded.uploaded}/${n} uploaded`);
+
+  // A key published before its sheets are projected would normalise an empty shift: wait for scoring to see them all.
+  await ctx.waitFor(
+    'scoring projected every sheet',
+    async () => {
+      const [{ c }] = (await ctx.db.query<{ c: string }>(`SELECT count(*) AS c FROM scoring.sheet_proj WHERE candidate_id LIKE $1`, [`${prefix}%`])).rows as [{ c: string }];
+      return Number(c) >= n ? true : undefined;
+    },
+    waitMs,
+  );
 }
 
 /** Scenario 10: a provisional key, then a revised key that changes three answers and drops a question. */
@@ -56,30 +85,7 @@ export const s10: Scenario = {
     const prefix = `K${stamp}-`;
     const sheets = Array.from({ length: n }, (_, i) => ({ candidateId: `${prefix}${i + 1}`, shift: ((i % 3) + 1) as Shift }));
 
-    const hubRun = expectStatus(
-      await ctx.sims.hub.request<{ runId: string }>('POST', '/admin/runs', { hubId: 'HUB01', batchId: `B-${stamp}`, seed: ctx.seed, sheets, correctRate: 0.7 }),
-      [201],
-      'start hub run',
-    ).body.runId;
-    const uploaded = await ctx.waitFor(
-      'hub upload',
-      async () => {
-        const r = (await ctx.sims.hub.request<{ state: string; uploaded: number; failureCount: number }>('GET', `/admin/runs/${hubRun}`)).body;
-        return r.state === 'RUNNING' ? undefined : r;
-      },
-      waitMs,
-    );
-    if (uploaded.state !== 'DONE' || uploaded.uploaded !== n) throw new Error(`hub upload ended ${uploaded.state} with ${uploaded.uploaded}/${n} uploaded`);
-
-    // A key published before its sheets are projected would normalise an empty shift: wait for scoring to see them all.
-    await ctx.waitFor(
-      'scoring projected every sheet',
-      async () => {
-        const [{ c }] = (await ctx.db.query<{ c: string }>(`SELECT count(*) AS c FROM scoring.sheet_proj WHERE candidate_id LIKE $1`, [`${prefix}%`])).rows as [{ c: string }];
-        return Number(c) === n ? true : undefined;
-      },
-      waitMs,
-    );
+    await uploadAndProject(ctx, `B-${stamp}`, sheets, prefix, waitMs);
 
     const v1 = await publishAndWait(ctx, 'PROVISIONAL', `scenario 10 provisional ${stamp}`, provisionalKey(), waitMs);
     const v2 = await publishAndWait(ctx, 'REVISED', `scenario 10: shift 1 Q1-3 corrected, shift 2 Q${DROPPED_Q} dropped`, revisedKey(), waitMs);

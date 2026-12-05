@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import type { Express } from 'express';
 import type { Queue } from 'bullmq';
 import { z } from 'zod';
@@ -7,6 +7,7 @@ import { run, RUN_MODES } from './db/schema.js';
 import { loadDemoCentres } from './demoCentres.js';
 
 const MAX_CAPACITY_FACTOR = 10;
+const RUN_LIST_LIMIT = 20;
 
 export function registerRoutes(app: Express, { db, clock, queue }: { db: Db; clock: Clock; queue: Queue }) {
   app.post('/runs', guard.role('board-admin', 'ops'), async (req, res) => {
@@ -15,6 +16,11 @@ export function registerRoutes(app: Express, { db, clock, queue }: { db: Db; clo
     await db.insert(run).values({ runId, mode, status: 'QUEUED', createdAt: clock.now().toISOString() });
     await enqueue(queue, 'allocate', { runId }, { jobId: `allocate:${runId}` });
     res.status(202).json({ runId });
+  });
+
+  app.get('/runs', guard.role('board-admin', 'ops'), async (_req, res) => {
+    const runs = await db.select().from(run).orderBy(desc(run.createdAt)).limit(RUN_LIST_LIMIT);
+    res.json({ runs: runs.map((r) => ({ ...r, reasons: r.reasons ?? [] })) });
   });
 
   app.get('/runs/:runId', guard.role('board-admin', 'ops'), async (req, res) => {

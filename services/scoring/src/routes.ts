@@ -1,4 +1,4 @@
-import { count, eq, sql } from 'drizzle-orm';
+import { count, desc, eq, sql } from 'drizzle-orm';
 import type { Express } from 'express';
 import type { Queue } from 'bullmq';
 import { z } from 'zod';
@@ -10,6 +10,7 @@ import { enqueuePlan } from './jobs.js';
 const QUESTIONS = 150;
 const SHIFT_COUNT = 3;
 const KEY_LOCK = 0x5c0e;
+const RUN_LIST_LIMIT = 20;
 
 const option = z.enum(['A', 'B', 'C', 'D']);
 const keySetInput = z.object({
@@ -59,6 +60,10 @@ export function registerRoutes(app: Express, { db, clock, queue }: { db: Db; clo
     }
     await enqueuePlan(queue, runId);
     res.status(201).json({ version, runId });
+  });
+
+  app.get('/recompute-runs', guard.role('board-admin', 'ops'), async (_req, res) => {
+    res.json({ runs: await db.select().from(recomputeRun).orderBy(desc(recomputeRun.keySetVersion)).limit(RUN_LIST_LIMIT) });
   });
 
   app.get('/recompute-runs/:runId', guard.role('board-admin', 'ops'), async (req, res) => {

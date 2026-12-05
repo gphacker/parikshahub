@@ -5,6 +5,11 @@ WORKDIR /app
 COPY . .
 RUN pnpm install --frozen-lockfile && pnpm -r build
 
+# Edge: nginx serving the built web UI and proxying /api/<service>/ (compose builds it with target: edge).
+FROM nginx:1.27-alpine AS edge
+COPY --from=build /app/web/dist /usr/share/nginx/html
+COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+
 FROM build AS runtime
 ENV NODE_ENV=production
 CMD ["node", "--version"]

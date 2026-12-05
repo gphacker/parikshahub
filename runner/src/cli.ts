@@ -1,9 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { logger } from '@ph/shared';
+import { openCtx } from './ctx.js';
+import { DEMO_SCALE, demoSeed } from './demo.js';
 import { runScenario, SCENARIOS, type InvariantResult } from './scenarios/index.js';
 
-const USAGE = 'usage: runner scenario <n|all> [--seed 1] [--scale n] | runner test';
+const USAGE = 'usage: runner scenario <n|all> [--seed 1] [--scale n] | runner test | runner demo-seed [--scale 5000]';
+const DEMO_SEED = 2026;
 
 function printResults(results: InvariantResult[]): void {
   const lines = results.map((r) => `${r.scenario} | ${r.invariant} ${r.title} | ${r.ok ? 'PASS' : 'FAIL'} | ${r.details.join('; ')}`);
@@ -33,6 +36,18 @@ function testCommand(): number {
   return e2e.status ?? 1;
 }
 
+/** Seeds the demo exam once (a no-op when it already has an active allocation). */
+async function demoSeedCommand(scale: number | undefined): Promise<number> {
+  const { ctx, close } = await openCtx(0, { seed: DEMO_SEED, scale: scale ?? DEMO_SCALE });
+  try {
+    const outcome = await demoSeed(ctx);
+    process.stdout.write(`demo seed: ${outcome}\n`);
+    return 0;
+  } finally {
+    await close();
+  }
+}
+
 async function main(): Promise<number> {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
@@ -41,6 +56,7 @@ async function main(): Promise<number> {
   const [command, target] = positionals;
   if (command === 'scenario') return scenarioCommand(target, Number(values.seed), values.scale ? Number(values.scale) : undefined);
   if (command === 'test') return testCommand();
+  if (command === 'demo-seed') return demoSeedCommand(values.scale ? Number(values.scale) : undefined);
   throw new Error(USAGE);
 }
 

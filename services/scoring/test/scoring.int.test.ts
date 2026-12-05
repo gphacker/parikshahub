@@ -154,4 +154,10 @@ describe('key sets and recompute', () => {
     const [a, b] = [sheets[0]!.candidateId, sheets[1]!.candidateId];
     await request(svc.app).get(`/candidates/${b}/marks/history`).set('Authorization', await candidate(a)).expect(403);
   });
+
+  it('lists recompute runs newest first for the ops page', async () => {
+    const res = await request(svc.app).get('/recompute-runs').set('Authorization', await ops()).expect(200);
+    expect(res.body.runs.map((r: { keySetVersion: number }) => r.keySetVersion)).toEqual([3, 2, 1]);
+    expect(res.body.runs[0]).toMatchObject({ status: 'FAILED', reason: 'zero_sd:shift_3' });
+  });
 });

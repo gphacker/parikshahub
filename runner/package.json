@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run --passWithNoTests --exclude '**/*.e2e.test.ts'",
-    "e2e": "vitest run test/scenarios.e2e.test.ts"
+    "e2e": "vitest run e2e.test"
   },
   "dependencies": {
     "@ph/shared": "workspace:^",
