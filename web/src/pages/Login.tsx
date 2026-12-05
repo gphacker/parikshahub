@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, login, type Session } from '../api.js';
+import { Apply } from './Apply.js';
 
 type Props = { onLogin: (s: Session) => void };
 
@@ -14,6 +15,9 @@ export function Login({ onLogin }: Props) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
+  const [isApplying, setIsApplying] = useState(false);
+
+  if (isApplying) return <Apply onCancel={() => setIsApplying(false)} />;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -48,6 +52,12 @@ export function Login({ onLogin }: Props) {
           </p>
         )}
       </form>
+      <p className="muted" style={{ marginTop: 16 }}>
+        New candidate?{' '}
+        <button type="button" onClick={() => setIsApplying(true)}>
+          Apply for the exam
+        </button>
+      </p>
     </section>
   );
 }

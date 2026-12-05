@@ -492,3 +492,23 @@ docs/{solution.md,events.md,openapi.yaml,operations.md} · README.md
 - [ ] **Step 2: Verify** fresh clone: `git clone . /tmp/claude-1000/ph-check && cd /tmp/claude-1000/ph-check && docker compose -p phcheck up -d --build && docker compose -p phcheck run --rm runner test && docker compose -p phcheck run --rm runner scenario all --seed 1` — Expected: all PASS, exit 0. Then `docker compose -p phcheck down -v`.
 - [ ] **Step 3: Verify** `docker compose run --rm dev npx @redocly/cli lint docs/openapi.yaml` — Expected: no errors.
 - [ ] **Step 4: Commit** `docs: solution, events catalogue, OpenAPI, operations and README`
+
+---
+
+### Task 18: Apply and pay from the web UI (added after Task 17)
+
+Added after the plan's last task: a new candidate could register and pay only through the API, so the demo had no candidate journey from the browser.
+
+**Files:**
+- Create: `web/src/pages/Apply.tsx`, `web/src/pages/PayFee.tsx`, `web/src/districts.ts`, `web/vitest.config.ts`, `web/test/{Apply,PayFee,wiring}.test.tsx`
+- Modify: `web/src/api.ts` (`postJson`), `web/src/pages/Login.tsx` (Apply link), `web/src/pages/CandidateStatus.tsx` (Pay button while UNPAID), `web/package.json` (vitest, jsdom, Testing Library), `docker-compose.yml` (only `registration` builds `parikshahub-app:local`), `runner/test/demo.e2e.test.ts`, `README.md`
+
+**Interfaces:**
+- Consumes: `POST /api/registration/applicants`, `POST /api/registration/auth/login`, `GET /api/payments/applicants/:id/fee`, `POST /api/payments/applicants/:id/intents`.
+- Produces: Apply form (name, date of birth, three distinct district choices, where each dropdown hides the districts chosen in the other two; ground-floor and scribe needs, where scribe implies ground floor) that shows the application number; Pay button that creates an intent and polls the fee until PAID or WAIVED.
+
+- [ ] **Step 1: Write failing tests** in `web/test/`: Apply submits the exact body and shows the number; a district chosen in one choice is not offered in the others; scribe turns on ground floor; a 400 shows a plain message. PayFee pays and calls `onPaid`; 409 counts as paid; 404 says "still being processed". Wiring: sign-in page opens Apply and comes back; UNPAID status shows the Pay button. `demo.e2e`: apply, sign in, pay, fee becomes PAID through the edge.
+- [ ] **Step 2: Run** `docker compose run --rm --no-deps dev pnpm --filter web test` — Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** the same, then `docker compose down -v && docker compose up -d --build`, wait for `demo seed: seeded`, then `docker compose run --rm runner test` — Expected: PASS, and `docker compose up -d --dry-run` shows no Recreate.
+- [ ] **Step 5: Commit** `feat(web): apply for the exam and pay the fee from the UI`

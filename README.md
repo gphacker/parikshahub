@@ -39,6 +39,7 @@ Open **http://localhost:8080** and sign in:
 
 What each sign-in shows:
 
+- **New candidate:** on the sign-in page, **Apply for the exam** takes a name, date of birth, three district choices and any ground-floor or scribe need, and returns an application number. Sign in with it and the date of birth, then **Pay application fee**: the gateway simulator confirms the payment in a few seconds. The candidate gets a centre at the next allocation run (started by ops).
 - **Candidate:** fee status, exam centre and seat, admit card PDF, and marks under each answer-key version, with a per-question explanation of why the marks changed.
 - **Ops:** allocation runs, admit-card progress and marks recomputes. The page refreshes every 5 s.
 

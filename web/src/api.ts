@@ -57,6 +57,10 @@ export async function getJson<T>(service: Service, path: string, token: string):
   return (await (await request(service, path, { token })).json()) as T;
 }
 
+export async function postJson<T>(service: Service, path: string, body: unknown, token?: string): Promise<T> {
+  return (await (await request(service, path, { method: 'POST', body: JSON.stringify(body), token })).json()) as T;
+}
+
 export async function getBlob(service: Service, path: string, token: string): Promise<Blob> {
   return (await request(service, path, { token })).blob();
 }

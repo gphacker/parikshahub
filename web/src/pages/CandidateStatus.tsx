@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getBlob, getJson, optional, type Session } from '../api.js';
+import { PayFee } from './PayFee.js';
 
 type Fee = { status: string; paidAt?: string };
 type Seat = { centreCode: string; districtId: string; shift: number; seatNo: number; allocationVersion: number };
@@ -25,6 +26,7 @@ async function loadStatus({ sub, token }: Session): Promise<Status> {
 export function CandidateStatus({ session }: { session: Session }) {
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState<string>();
+  const [reloads, setReloads] = useState(0);
 
   useEffect(() => {
     let isCurrent = true;
@@ -34,7 +36,7 @@ export function CandidateStatus({ session }: { session: Session }) {
     return () => {
       isCurrent = false;
     };
-  }, [session]);
+  }, [session, reloads]);
 
   async function handleDownload(url: string) {
     try {
@@ -54,6 +56,7 @@ export function CandidateStatus({ session }: { session: Session }) {
       <section>
         <h2>Application fee</h2>
         {fee ? <p>{fee.status}{fee.paidAt ? ` on ${new Date(fee.paidAt).toLocaleString()}` : ''}</p> : <p className="muted">No fee record yet.</p>}
+        {(!fee || fee.status === 'UNPAID') && <PayFee session={session} onPaid={() => setReloads((n) => n + 1)} />}
       </section>
       <section>
         <h2>Exam centre</h2>
