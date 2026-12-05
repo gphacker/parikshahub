@@ -1,0 +1,2300 @@
+openapi: 3.1.0
+info:
+  title: ParikshaHub API
+  version: 0.1.0
+  description: 'HTTP surface of the six ParikshaHub services as served through the edge (nginx): `/api/<service>/...` is proxied to the service
+    root, so `/api/payments/applicants/A0000001/fee` reaches `GET /applicants/A0000001/fee` on payments. Errors use `{ error, details?, correlationId
+    }`; zod failures answer 400 `invalid_request` with `issues`; unknown routes answer 404 `{ error: "not_found" }`. Every response carries an
+    `X-Correlation-Id` header (the request value if sent and at most 128 characters, else generated). Operations carry `x-roles` (roles the guard
+    admits; empty for public routes). Routes under `/admin/clock` and `/admin/faults/{worker}` and the demo-seeding routes marked `x-requires-env`
+    answer only when FAULTS_ENABLED=true. The gateway-sim and hub-sim simulators are internal tools and are not part of this document. Candidate
+    tokens authorise only the candidate''s own id (`x-candidate-own-id-only`); board-admin and ops may use any id.'
+servers:
+- url: http://localhost:8080
+tags:
+- name: registration
+  description: Applicant registration and login.
+- name: payments
+  description: Application fee intents, gateway callback and fee status.
+- name: allocation
+  description: Seat allocation runs and per-candidate seats.
+- name: admit-cards
+  description: Admit card status, download and public verification.
+- name: scanning
+  description: OMR sheet batches, uploads and ingest status.
+- name: scoring
+  description: Answer keys, recompute runs and marks history.
+paths:
+  /api/registration/health:
+    get:
+      operationId: registrationHealth
+      summary: Liveness check of the registration service.
+      tags:
+      - registration
+      security: []
+      x-roles: []
+      responses:
+        '200':
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/registration/admin/clock:
+    put:
+      operationId: registrationSetClock
+      summary: Set or clear the clock override used by the registration service.
+      tags:
+      - registration
+      description: Body `null` clears the override. Stored in Redis, so it is shared by all services. The route exists only for demos and scenario
+        runs.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      x-requires-env: FAULTS_ENABLED=true
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - $ref: '#/components/schemas/ClockOverride'
+              - type: 'null'
+      responses:
+        '204':
+          description: Override stored (or cleared).
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/FaultsDisabled'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/registration/admin/faults/{worker}:
+    put:
+      operationId: registrationSetWorkerFault
+      summary: Arm or disarm the crash-after-N fault of a worker, via the registration service.
+      tags:
+      - registration
+      description: Sets the Redis key `fault:<worker>:crashAfterN`. Worker names are `allocation-worker`, `admitcard-worker`, `ingest-worker`
+        and `scoring-worker`; any string is accepted and stored. See docs/events.md.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      x-requires-env: FAULTS_ENABLED=true
+      parameters:
+      - name: worker
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Worker name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FaultRequest'
+      responses:
+        '204':
+          description: Fault stored (or deleted when `crashAfterN` is null).
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/FaultsDisabled'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/registration/auth/login:
+    post:
+      operationId: registrationLogin
+      summary: Log in as a candidate or staff user and receive a JWT.
+      tags:
+      - registration
+      description: 'A username matching `^A\d{7}$` is a candidate login: the password is the applicant date of birth (`YYYY-MM-DD`). Any other
+        username is looked up among the staff accounts. The token is valid for one hour.'
+      security: []
+      x-roles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          description: Unknown user or wrong password (`invalid_credentials`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/registration/applicants:
+    post:
+      operationId: registrationCreateApplicant
+      summary: Register an applicant.
+      tags:
+      - registration
+      description: Creates the applicant, a placeholder photo (version 1) and an `applicant.registered` event in one transaction. `appliedAt`
+        is the server clock time.
+      security: []
+      x-roles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicantInput'
+      responses:
+        '201':
+          description: Applicant created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicantCreated'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/registration/admin/applicants/bulk:
+    post:
+      operationId: registrationBulkCreateApplicants
+      summary: Bulk-register up to 5,000 applicants with explicit application times.
+      tags:
+      - registration
+      description: Demo and scenario seeding. Unlike the faults routes this is not gated by FAULTS_ENABLED.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkApplicantsRequest'
+      responses:
+        '201':
+          description: Applicants created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkApplicantsResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/payments/health:
+    get:
+      operationId: paymentsHealth
+      summary: Liveness check of the payments service.
+      tags:
+      - payments
+      security: []
+      x-roles: []
+      responses:
+        '200':
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/payments/admin/clock:
+    put:
+      operationId: paymentsSetClock
+      summary: Set or clear the clock override used by the payments service.
+      tags:
+      - payments
+      description: Body `null` clears the override. Stored in Redis, so it is shared by all services. The route exists only for demos and scenario
+        runs.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      x-requires-env: FAULTS_ENABLED=true
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - $ref: '#/components/schemas/ClockOverride'
+              - type: 'null'
+      responses:
+        '204':
+          description: Override stored (or cleared).
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/FaultsDisabled'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/payments/admin/faults/{worker}:
+    put:
+      operationId: paymentsSetWorkerFault
+      summary: Arm or disarm the crash-after-N fault of a worker, via the payments service.
+      tags:
+      - payments
+      description: Sets the Redis key `fault:<worker>:crashAfterN`. Worker names are `allocation-worker`, `admitcard-worker`, `ingest-worker`
+        and `scoring-worker`; any string is accepted and stored. See docs/events.md.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      x-requires-env: FAULTS_ENABLED=true
+      parameters:
+      - name: worker
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Worker name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FaultRequest'
+      responses:
+        '204':
+          description: Fault stored (or deleted when `crashAfterN` is null).
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/FaultsDisabled'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/payments/applicants/{applicantId}/intents:
+    post:
+      operationId: paymentsCreateIntent
+      summary: Open (or resume) the fee payment intent of an applicant.
+      tags:
+      - payments
+      description: Returns the applicant's open intent, creating one if none exists, and (re)creates the gateway order whose id equals the intent
+        id. 201 = new intent, 200 = existing intent, 202 = the gateway did not answer within 3 s (the intent exists; the reconciler settles it).
+      security:
+      - bearerAuth: []
+      x-roles:
+      - candidate
+      - board-admin
+      - ops
+      x-candidate-own-id-only: true
+      parameters:
+      - name: applicantId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Applicant id, for example A0000001.
+      responses:
+        '200':
+          description: Existing open intent returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntentResponse'
+        '201':
+          description: New intent created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntentResponse'
+        '202':
+          description: Intent exists but the gateway timed out creating the order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: '`not_registered`: no fee account for this applicant.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '409':
+          description: '`already_paid`, `waived`, or `retry` (another request raced for the open intent).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/payments/gateway/callback:
+    post:
+      operationId: paymentsGatewayCallback
+      summary: Receive the payment gateway callback.
+      tags:
+      - payments
+      description: 'Authenticated by the `X-Gateway-Signature` header, not a bearer token: hex HMAC-SHA256 of the raw request body with the shared
+        gateway secret. The raw callback is stored once per (gatewayTxnId, body hash). A `SUCCESS` callback marks the intent `CALLBACK_RECEIVED`
+        and triggers settlement through the gateway status query, which is authoritative. Always answers `{received: true}` for a valid, well-formed
+        call.'
+      security: []
+      x-roles: []
+      parameters:
+      - name: X-Gateway-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GatewayCallback'
+      responses:
+        '200':
+          description: Callback accepted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallbackAck'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          description: '`bad_signature`: missing, malformed or wrong signature.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/payments/applicants/{applicantId}/fee:
+    get:
+      operationId: paymentsGetFee
+      summary: Get the fee status of an applicant.
+      tags:
+      - payments
+      security:
+      - bearerAuth: []
+      x-roles:
+      - candidate
+      - board-admin
+      - ops
+      x-candidate-own-id-only: true
+      parameters:
+      - name: applicantId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Fee status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeeStatus'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: '`not_registered`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/payments/admin/fees/bulk-waive:
+    post:
+      operationId: paymentsBulkWaive
+      summary: Waive the fee of up to 5,000 applicants.
+      tags:
+      - payments
+      description: Demo and scenario seeding. Inserts missing fee accounts as `WAIVED` and moves `UNPAID` ones to `WAIVED`, emitting `fee.waived`
+        for each changed row. `waived` is the number of rows changed.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      x-requires-env: FAULTS_ENABLED=true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkWaiveRequest'
+      responses:
+        '200':
+          description: Waivers applied.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkWaiveResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/FaultsDisabled'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/allocation/health:
+    get:
+      operationId: allocationHealth
+      summary: Liveness check of the allocation service.
+      tags:
+      - allocation
+      security: []
+      x-roles: []
+      responses:
+        '200':
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/allocation/admin/clock:
+    put:
+      operationId: allocationSetClock
+      summary: Set or clear the clock override used by the allocation service.
+      tags:
+      - allocation
+      description: Body `null` clears the override. Stored in Redis, so it is shared by all services. The route exists only for demos and scenario
+        runs.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      x-requires-env: FAULTS_ENABLED=true
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - $ref: '#/components/schemas/ClockOverride'
+              - type: 'null'
+      responses:
+        '204':
+          description: Override stored (or cleared).
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/FaultsDisabled'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/allocation/admin/faults/{worker}:
+    put:
+      operationId: allocationSetWorkerFault
+      summary: Arm or disarm the crash-after-N fault of a worker, via the allocation service.
+      tags:
+      - allocation
+      description: Sets the Redis key `fault:<worker>:crashAfterN`. Worker names are `allocation-worker`, `admitcard-worker`, `ingest-worker`
+        and `scoring-worker`; any string is accepted and stored. See docs/events.md.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      x-requires-env: FAULTS_ENABLED=true
+      parameters:
+      - name: worker
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Worker name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FaultRequest'
+      responses:
+        '204':
+          description: Fault stored (or deleted when `crashAfterN` is null).
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/FaultsDisabled'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/allocation/runs:
+    post:
+      operationId: allocationCreateRun
+      summary: Queue an allocation run.
+      tags:
+      - allocation
+      description: '`FINALISE` produces and publishes the active allocation; `VERIFY` recomputes and checks reproducibility without storing a
+        second copy of the seats. The run is processed asynchronously by the allocation worker.'
+      security:
+      - bearerAuth: []
+      x-roles:
+      - board-admin
+      - ops
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRunRequest'
+      responses:
+        '202':
+          description: Run queued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunCreated'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/Internal'
+    get:
+      operationId: allocationListRuns
+      summary: List the 20 most recent allocation runs.
+      tags:
+      - allocation
+      security:
+      - bearerAuth: []
+      x-roles:
+      - board-admin
+      - ops
+      responses:
+        '200':
+          description: Runs, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunList'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/allocation/runs/{runId}:
+    get:
+      operationId: allocationGetRun
+      summary: Get one allocation run with its seat count.
+      tags:
+      - allocation
+      security:
+      - bearerAuth: []
+      x-roles:
+      - board-admin
+      - ops
+      parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: The run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunDetail'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFoundBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/allocation/candidates/{applicantId}/seat:
+    get:
+      operationId: allocationGetSeat
+      summary: Get the seat of a candidate in the active allocation.
+      tags:
+      - allocation
+      security:
+      - bearerAuth: []
+      x-roles:
+      - candidate
+      - board-admin
+      - ops
+      x-candidate-own-id-only: true
+      parameters:
+      - name: applicantId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The seat.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateSeat'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: '`no_seat`: no active allocation or no seat for this applicant.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/allocation/admin/centres:
+    put:
+      operationId: allocationSetCentres
+      summary: Regenerate the demo centres at a capacity factor.
+      tags:
+      - allocation
+      description: Scenario and demo only.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      x-requires-env: FAULTS_ENABLED=true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CentresRequest'
+      responses:
+        '200':
+          description: Centres regenerated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CentresResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/FaultsDisabled'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/admit-cards/health:
+    get:
+      operationId: admit_cardsHealth
+      summary: Liveness check of the admit-cards service.
+      tags:
+      - admit-cards
+      security: []
+      x-roles: []
+      responses:
+        '200':
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/admit-cards/admin/clock:
+    put:
+      operationId: admit_cardsSetClock
+      summary: Set or clear the clock override used by the admit-cards service.
+      tags:
+      - admit-cards
+      description: Body `null` clears the override. Stored in Redis, so it is shared by all services. The route exists only for demos and scenario
+        runs.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      x-requires-env: FAULTS_ENABLED=true
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - $ref: '#/components/schemas/ClockOverride'
+              - type: 'null'
+      responses:
+        '204':
+          description: Override stored (or cleared).
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/FaultsDisabled'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/admit-cards/admin/faults/{worker}:
+    put:
+      operationId: admit_cardsSetWorkerFault
+      summary: Arm or disarm the crash-after-N fault of a worker, via the admit-cards service.
+      tags:
+      - admit-cards
+      description: Sets the Redis key `fault:<worker>:crashAfterN`. Worker names are `allocation-worker`, `admitcard-worker`, `ingest-worker`
+        and `scoring-worker`; any string is accepted and stored. See docs/events.md.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      x-requires-env: FAULTS_ENABLED=true
+      parameters:
+      - name: worker
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Worker name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FaultRequest'
+      responses:
+        '204':
+          description: Fault stored (or deleted when `crashAfterN` is null).
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/FaultsDisabled'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/admit-cards/verify/{token}:
+    get:
+      operationId: admitCardsVerify
+      summary: Verify a QR token from an admit card.
+      tags:
+      - admit-cards
+      description: 'Returns only validity and the centre and shift where the card is valid, never the holder. An unparseable or unknown token
+        answers 200 with `valid: false`, `status: UNKNOWN`.'
+      security: []
+      x-roles: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+        description: QR token from the card.
+      responses:
+        '200':
+          description: Verification result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerifyResult'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/admit-cards/candidates/{applicantId}/admit-card:
+    get:
+      operationId: admitCardsGetStatus
+      summary: Get the status of the current admit card of a candidate.
+      tags:
+      - admit-cards
+      description: The current card is the newest non-`INVALIDATED` card by allocation version, then photo version. `downloadUrl` is present only
+        when the status is `GENERATED`, and is relative to the service root (add the `/api/admit-cards` edge prefix).
+      security:
+      - bearerAuth: []
+      x-roles:
+      - candidate
+      - board-admin
+      - ops
+      x-candidate-own-id-only: true
+      parameters:
+      - name: applicantId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Card status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdmitCardStatus'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: '`no_admit_card`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/admit-cards/candidates/{applicantId}/admit-card.pdf:
+    get:
+      operationId: admitCardsDownloadPdf
+      summary: Download the current admit card as a PDF.
+      tags:
+      - admit-cards
+      security:
+      - bearerAuth: []
+      x-roles:
+      - candidate
+      - board-admin
+      - ops
+      x-candidate-own-id-only: true
+      parameters:
+      - name: applicantId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 'The PDF, `Content-Disposition: inline`.'
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: '`no_admit_card`: no card, or it is not `GENERATED` yet.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/admit-cards/runs/{allocationVersion}:
+    get:
+      operationId: admitCardsGetRun
+      summary: Get the card generation run of an allocation version.
+      tags:
+      - admit-cards
+      security:
+      - bearerAuth: []
+      x-roles:
+      - board-admin
+      - ops
+      parameters:
+      - name: allocationVersion
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: The generation run and card counts by status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerationRun'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFoundBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/scanning/health:
+    get:
+      operationId: scanningHealth
+      summary: Liveness check of the scanning service.
+      tags:
+      - scanning
+      security: []
+      x-roles: []
+      responses:
+        '200':
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/scanning/admin/clock:
+    put:
+      operationId: scanningSetClock
+      summary: Set or clear the clock override used by the scanning service.
+      tags:
+      - scanning
+      description: Body `null` clears the override. Stored in Redis, so it is shared by all services. The route exists only for demos and scenario
+        runs.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      x-requires-env: FAULTS_ENABLED=true
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - $ref: '#/components/schemas/ClockOverride'
+              - type: 'null'
+      responses:
+        '204':
+          description: Override stored (or cleared).
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/FaultsDisabled'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/scanning/admin/faults/{worker}:
+    put:
+      operationId: scanningSetWorkerFault
+      summary: Arm or disarm the crash-after-N fault of a worker, via the scanning service.
+      tags:
+      - scanning
+      description: Sets the Redis key `fault:<worker>:crashAfterN`. Worker names are `allocation-worker`, `admitcard-worker`, `ingest-worker`
+        and `scoring-worker`; any string is accepted and stored. See docs/events.md.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      x-requires-env: FAULTS_ENABLED=true
+      parameters:
+      - name: worker
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Worker name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FaultRequest'
+      responses:
+        '204':
+          description: Fault stored (or deleted when `crashAfterN` is null).
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/FaultsDisabled'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/scanning/batches:
+    post:
+      operationId: scanningCreateBatch
+      summary: Register a batch manifest for the calling hub.
+      tags:
+      - scanning
+      description: The hub is the token subject. Replaying the same `batchId` with an identical manifest answers 200; a different manifest answers
+        409.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - hub
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchManifestRequest'
+      responses:
+        '200':
+          description: Batch already existed with the same manifest.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchCreated'
+        '201':
+          description: Batch created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchCreated'
+        '400':
+          description: '`invalid_request`, or `duplicate_sheet_in_manifest`.'
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/ValidationError'
+                - $ref: '#/components/schemas/ErrorBody'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: '`manifest_mismatch`: batch exists with a different manifest.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/scanning/batches/{batchId}/sheets/{sheetId}:
+    put:
+      operationId: scanningUploadSheet
+      summary: Upload one sheet image (PNG) listed in a batch manifest.
+      tags:
+      - scanning
+      description: 'The body is the raw PNG (`Content-Type: image/png`, up to 5 MB); its SHA-256 must equal the manifest entry. A repeat upload
+        of the same image answers 200 `DUPLICATE_SAME`. A different image for an already stored sheet answers 409 `duplicate_different` and emits
+        `sheet.duplicate_detected`. A new sheet is stored and a `read` job is enqueued after commit. Note: the route does not check that the caller
+        owns the batch.'
+      security:
+      - bearerAuth: []
+      x-roles:
+      - hub
+      parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: sheetId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Same image already stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadOutcomeDuplicateSame'
+        '201':
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadOutcomeStored'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: '`not_in_manifest`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '409':
+          description: '`duplicate_different`: a different image is already stored for this sheet.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadOutcomeDuplicateDifferent'
+        '422':
+          description: '`sha256_mismatch`; `details` holds `expected` and `received`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/scanning/batches/{batchId}:
+    get:
+      operationId: scanningGetBatch
+      summary: Get a batch with its received and missing sheets.
+      tags:
+      - scanning
+      security:
+      - bearerAuth: []
+      x-roles:
+      - hub
+      - ops
+      - board-admin
+      parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Batch status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchStatus'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFoundBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/scoring/health:
+    get:
+      operationId: scoringHealth
+      summary: Liveness check of the scoring service.
+      tags:
+      - scoring
+      security: []
+      x-roles: []
+      responses:
+        '200':
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/scoring/admin/clock:
+    put:
+      operationId: scoringSetClock
+      summary: Set or clear the clock override used by the scoring service.
+      tags:
+      - scoring
+      description: Body `null` clears the override. Stored in Redis, so it is shared by all services. The route exists only for demos and scenario
+        runs.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      x-requires-env: FAULTS_ENABLED=true
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - $ref: '#/components/schemas/ClockOverride'
+              - type: 'null'
+      responses:
+        '204':
+          description: Override stored (or cleared).
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/FaultsDisabled'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/scoring/admin/faults/{worker}:
+    put:
+      operationId: scoringSetWorkerFault
+      summary: Arm or disarm the crash-after-N fault of a worker, via the scoring service.
+      tags:
+      - scoring
+      description: Sets the Redis key `fault:<worker>:crashAfterN`. Worker names are `allocation-worker`, `admitcard-worker`, `ingest-worker`
+        and `scoring-worker`; any string is accepted and stored. See docs/events.md.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - ops
+      x-requires-env: FAULTS_ENABLED=true
+      parameters:
+      - name: worker
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Worker name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FaultRequest'
+      responses:
+        '204':
+          description: Fault stored (or deleted when `crashAfterN` is null).
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/FaultsDisabled'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/scoring/key-sets:
+    post:
+      operationId: scoringPublishKeySet
+      summary: Publish an answer-key version and start a recompute.
+      tags:
+      - scoring
+      description: 'Must contain exactly 450 items: every (shift, qNo) for shifts 1 to 3 and questions 1 to 150, once. A kept question needs one
+        to four distinct correct options; a dropped one may have none. Creates the version, a `PLANNED` recompute run and a `key.published` event
+        in one transaction, then enqueues the `plan` job. Only one `FINAL` key can exist.'
+      security:
+      - bearerAuth: []
+      x-roles:
+      - board-admin
+      - ops
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeySetRequest'
+      responses:
+        '201':
+          description: Key set published.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KeySetCreated'
+        '400':
+          description: '`invalid_key_set`; `details` holds up to five zod issues.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: '`final_key_already_published`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/scoring/recompute-runs:
+    get:
+      operationId: scoringListRecomputeRuns
+      summary: List the 20 most recent recompute runs.
+      tags:
+      - scoring
+      security:
+      - bearerAuth: []
+      x-roles:
+      - board-admin
+      - ops
+      responses:
+        '200':
+          description: Runs, newest key-set version first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecomputeRunList'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/scoring/recompute-runs/{runId}:
+    get:
+      operationId: scoringGetRecomputeRun
+      summary: Get one recompute run with chunk counts.
+      tags:
+      - scoring
+      security:
+      - bearerAuth: []
+      x-roles:
+      - board-admin
+      - ops
+      parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: The run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecomputeRunDetail'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFoundBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/scoring/candidates/{candidateId}/marks/history:
+    get:
+      operationId: scoringGetMarksHistory
+      summary: Get a candidate's marks under each finished key-set.
+      tags:
+      - scoring
+      description: Defaults to the first PROVISIONAL key (or first key) through the latest finished one. `diff` explains, question by question,
+        the change between `from` and `to`; it is empty when they are equal or unknown.
+      security:
+      - bearerAuth: []
+      x-roles:
+      - candidate
+      - board-admin
+      - ops
+      x-candidate-own-id-only: true
+      parameters:
+      - name: candidateId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Candidate (applicant) id.
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+        description: First key-set version.
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+        description: Last key-set version.
+      responses:
+        '200':
+          description: Marks history.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarksHistory'
+        '400':
+          description: '`invalid_range`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: '`not_found`: no sheet read for this candidate.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/Internal'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: HS256 JWT from `POST /api/registration/auth/login`, with `sub` and `role` claims.
+  schemas:
+    ErrorBody:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Stable error code.
+        details:
+          description: Optional extra detail; omitted when absent.
+        correlationId:
+          type: string
+      description: Error thrown with HttpError(status, code). `correlationId` echoes the `X-Correlation-Id` response header.
+      required:
+      - error
+    ValidationError:
+      type: object
+      properties:
+        error:
+          type: string
+          enum:
+          - invalid_request
+        issues:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+          description: zod issues.
+        correlationId:
+          type: string
+      description: Body of a zod validation failure. Note the key is `issues`, not `details`.
+      required:
+      - error
+      - issues
+    AuthError:
+      type: object
+      properties:
+        error:
+          type: string
+          enum:
+          - unauthenticated
+          - forbidden
+          - not_found
+      description: Body written by the auth guards; carries no correlationId.
+      required:
+      - error
+    Health:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+        service:
+          type: string
+      required:
+      - status
+      - service
+    ClockOverride:
+      oneOf:
+      - type: object
+        properties:
+          mode:
+            type: string
+            enum:
+            - offset
+          offsetMs:
+            type: number
+        required:
+        - mode
+        - offsetMs
+      - type: object
+        properties:
+          mode:
+            type: string
+            enum:
+            - frozen
+          at:
+            type: string
+            format: date-time
+        required:
+        - mode
+        - at
+    FaultRequest:
+      type: object
+      properties:
+        crashAfterN:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+          description: Crash on the (N+1)th job start; null disarms.
+      required:
+      - crashAfterN
+    LoginRequest:
+      type: object
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+      required:
+      - username
+      - password
+    LoginResponse:
+      type: object
+      properties:
+        token:
+          type: string
+          description: HS256 JWT, one hour.
+        role:
+          type: string
+          enum:
+          - candidate
+          - board-admin
+          - hub
+          - department
+          - ops
+        subject:
+          type: string
+      required:
+      - token
+      - role
+      - subject
+    ApplicantInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Trimmed.
+        dob:
+          type: string
+          format: date
+        districtPrefs:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: string
+            pattern: ^D(0[1-9]|[12][0-9]|30)$
+            examples:
+            - D01
+          description: Three distinct districts D01 to D30, in preference order.
+        needsGroundFloor:
+          type: boolean
+          default: false
+        needsScribe:
+          type: boolean
+          default: false
+          description: Requires needsGroundFloor.
+        waiverEligible:
+          type: boolean
+          default: false
+      required:
+      - name
+      - dob
+      - districtPrefs
+    ApplicantCreated:
+      type: object
+      properties:
+        applicantId:
+          type: string
+          examples:
+          - A0000001
+      required:
+      - applicantId
+    BulkApplicantsRequest:
+      type: object
+      properties:
+        applicants:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items:
+            allOf:
+            - $ref: '#/components/schemas/ApplicantInput'
+            - type: object
+              properties:
+                appliedAt:
+                  type: string
+                  format: date-time
+              required:
+              - appliedAt
+      required:
+      - applicants
+    BulkApplicantsResponse:
+      type: object
+      properties:
+        applicantIds:
+          type: array
+          items:
+            type: string
+      required:
+      - applicantIds
+    IntentResponse:
+      type: object
+      properties:
+        intentId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - PENDING
+          - CALLBACK_RECEIVED
+      required:
+      - intentId
+      - status
+    GatewayCallback:
+      type: object
+      properties:
+        orderId:
+          type: string
+          minLength: 1
+          description: The intent id.
+        gatewayTxnId:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+          - SUCCESS
+          - FAILED
+        amountPaise:
+          type: integer
+      required:
+      - orderId
+      - gatewayTxnId
+      - status
+      - amountPaise
+    CallbackAck:
+      type: object
+      properties:
+        received:
+          type: boolean
+          enum:
+          - true
+      required:
+      - received
+    FeeStatus:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+          - UNPAID
+          - PAID
+          - WAIVED
+        intentId:
+          type: string
+          description: Present when a capture exists.
+        paidAt:
+          type: string
+          format: date-time
+          description: Present when a capture exists.
+      required:
+      - status
+    BulkWaiveRequest:
+      type: object
+      properties:
+        applicantIds:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items:
+            type: string
+      required:
+      - applicantIds
+    BulkWaiveResponse:
+      type: object
+      properties:
+        waived:
+          type: integer
+      required:
+      - waived
+    CreateRunRequest:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum:
+          - FINALISE
+          - VERIFY
+      required:
+      - mode
+    RunCreated:
+      type: object
+      properties:
+        runId:
+          type: string
+          format: uuid
+      required:
+      - runId
+    AllocationRun:
+      type: object
+      properties:
+        runId:
+          type: string
+          format: uuid
+        mode:
+          type: string
+          enum:
+          - FINALISE
+          - VERIFY
+        status:
+          type: string
+          enum:
+          - QUEUED
+          - RUNNING
+          - WRITTEN
+          - FINALISED
+          - VERIFIED
+          - FAILED
+        inputHash:
+          type:
+          - string
+          - 'null'
+        outputHash:
+          type:
+          - string
+          - 'null'
+        applicantCount:
+          type:
+          - integer
+          - 'null'
+        reasons:
+          type: array
+          items:
+            type: string
+          description: Failure reasons; empty when none. At most 100 are stored, then a summary line.
+        allocationVersion:
+          type:
+          - integer
+          - 'null'
+          description: Set once FINALISED.
+        createdAt:
+          type: string
+      required:
+      - runId
+      - mode
+      - status
+      - reasons
+      - createdAt
+    RunList:
+      type: object
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/AllocationRun'
+      required:
+      - runs
+    RunDetail:
+      allOf:
+      - $ref: '#/components/schemas/AllocationRun'
+      - type: object
+        properties:
+          seatCount:
+            type: integer
+            description: Seats stored for this run.
+        required:
+        - seatCount
+    CandidateSeat:
+      type: object
+      properties:
+        applicantId:
+          type: string
+        centreId:
+          type: string
+        centreCode:
+          type: string
+        districtId:
+          type: string
+        shift:
+          type: integer
+          enum:
+          - 1
+          - 2
+          - 3
+        seatNo:
+          type: integer
+          minimum: 1
+        allocationVersion:
+          type: integer
+          minimum: 1
+      required:
+      - applicantId
+      - centreId
+      - centreCode
+      - districtId
+      - shift
+      - seatNo
+      - allocationVersion
+    CentresRequest:
+      type: object
+      properties:
+        capacityFactor:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 10
+      required:
+      - capacityFactor
+    CentresResponse:
+      type: object
+      properties:
+        centreShifts:
+          type: integer
+        totalCapacity:
+          type: integer
+      required:
+      - centreShifts
+      - totalCapacity
+    VerifyResult:
+      type: object
+      properties:
+        valid:
+          type: boolean
+        status:
+          type: string
+          enum:
+          - UNKNOWN
+          - PENDING
+          - GENERATED
+          - INVALIDATED
+        centreCode:
+          type: string
+        shift:
+          type: integer
+          enum:
+          - 1
+          - 2
+          - 3
+      description: '`centreCode` and `shift` appear only when `valid` is true (and a seat exists).'
+      required:
+      - valid
+      - status
+    AdmitCardStatus:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+          - PENDING
+          - GENERATED
+        allocationVersion:
+          type: integer
+          minimum: 1
+        downloadUrl:
+          type: string
+      required:
+      - status
+      - allocationVersion
+    GenerationRun:
+      type: object
+      properties:
+        allocationVersion:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum:
+          - WAITING_CHUNKS
+          - QUEUED
+          - COMPLETE
+        expected:
+          type: integer
+        cards:
+          type: object
+          properties:
+            PENDING:
+              type: integer
+            GENERATED:
+              type: integer
+            INVALIDATED:
+              type: integer
+          required:
+          - PENDING
+          - GENERATED
+          - INVALIDATED
+      required:
+      - allocationVersion
+      - status
+      - expected
+      - cards
+    BatchManifestRequest:
+      type: object
+      properties:
+        batchId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: ^[A-Za-z0-9._-]+$
+        manifest:
+          type: array
+          minItems: 1
+          maxItems: 50000
+          items:
+            type: object
+            properties:
+              sheetId:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: ^[A-Za-z0-9._-]+$
+              sha256:
+                type: string
+                pattern: ^[0-9a-f]{64}$
+            required:
+            - sheetId
+            - sha256
+          description: Sheet ids must be unique within the manifest.
+      required:
+      - batchId
+      - manifest
+    BatchCreated:
+      type: object
+      properties:
+        batchId:
+          type: string
+        manifestCount:
+          type: integer
+      required:
+      - batchId
+      - manifestCount
+    UploadOutcomeStored:
+      type: object
+      properties:
+        outcome:
+          type: string
+          enum:
+          - STORED
+      required:
+      - outcome
+    UploadOutcomeDuplicateSame:
+      type: object
+      properties:
+        outcome:
+          type: string
+          enum:
+          - DUPLICATE_SAME
+      required:
+      - outcome
+    UploadOutcomeDuplicateDifferent:
+      type: object
+      properties:
+        error:
+          type: string
+          enum:
+          - duplicate_different
+        outcome:
+          type: string
+          enum:
+          - DUPLICATE_DIFFERENT
+      required:
+      - error
+      - outcome
+    BatchStatus:
+      type: object
+      properties:
+        batchId:
+          type: string
+        hubId:
+          type: string
+        status:
+          type: string
+          enum:
+          - OPEN
+          - COMPLETE
+        manifestCount:
+          type: integer
+        received:
+          type: integer
+        missing:
+          type: array
+          items:
+            type: string
+          description: Sheet ids in the manifest not yet stored.
+      required:
+      - batchId
+      - hubId
+      - status
+      - manifestCount
+      - received
+      - missing
+    KeySetRequest:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum:
+          - PROVISIONAL
+          - REVISED
+          - FINAL
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Trimmed.
+        items:
+          type: array
+          minItems: 450
+          maxItems: 450
+          items:
+            type: object
+            properties:
+              shift:
+                type: integer
+                enum:
+                - 1
+                - 2
+                - 3
+              qNo:
+                type: integer
+                minimum: 1
+                maximum: 150
+              correct:
+                type: array
+                maxItems: 4
+                items:
+                  type: string
+                  enum:
+                  - A
+                  - B
+                  - C
+                  - D
+              dropped:
+                type: boolean
+            required:
+            - shift
+            - qNo
+            - correct
+            - dropped
+      required:
+      - kind
+      - reason
+      - items
+    KeySetCreated:
+      type: object
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        runId:
+          type: string
+          format: uuid
+      required:
+      - version
+      - runId
+    RecomputeRun:
+      type: object
+      properties:
+        runId:
+          type: string
+          format: uuid
+        keySetVersion:
+          type: integer
+        status:
+          type: string
+          enum:
+          - PLANNED
+          - RESCORING
+          - NORMALISING
+          - DONE
+          - FAILED
+        reason:
+          type:
+          - string
+          - 'null'
+        chunkCount:
+          type:
+          - integer
+          - 'null'
+        createdAt:
+          type: string
+      required:
+      - runId
+      - keySetVersion
+      - status
+      - createdAt
+    RecomputeRunList:
+      type: object
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecomputeRun'
+      required:
+      - runs
+    RecomputeRunDetail:
+      allOf:
+      - $ref: '#/components/schemas/RecomputeRun'
+      - type: object
+        properties:
+          chunks:
+            type: object
+            properties:
+              PENDING:
+                type: integer
+              DONE:
+                type: integer
+            description: Chunk counts by status; absent statuses are omitted.
+        required:
+        - chunks
+    KeyDiffItem:
+      type: object
+      properties:
+        qNo:
+          type: integer
+        answer:
+          type: string
+        before:
+          $ref: '#/components/schemas/KeyItemState'
+        after:
+          $ref: '#/components/schemas/KeyItemState'
+        deltaQuarters:
+          type: integer
+        reason:
+          type: string
+          enum:
+          - key_changed
+          - dropped
+          - undropped
+      required:
+      - qNo
+      - answer
+      - before
+      - after
+      - deltaQuarters
+      - reason
+    KeyItemState:
+      type: object
+      properties:
+        correct:
+          type: array
+          items:
+            type: string
+        dropped:
+          type: boolean
+        quarters:
+          type: integer
+      required:
+      - correct
+      - dropped
+      - quarters
+    MarksHistory:
+      type: object
+      properties:
+        candidateId:
+          type: string
+        from:
+          type:
+          - integer
+          - 'null'
+        to:
+          type:
+          - integer
+          - 'null'
+        versions:
+          type: array
+          items:
+            type: object
+            properties:
+              keySetVersion:
+                type: integer
+              kind:
+                type: string
+                enum:
+                - PROVISIONAL
+                - REVISED
+                - FINAL
+              rawQuarters:
+                type:
+                - integer
+                - 'null'
+              normalised:
+                type:
+                - string
+                - 'null'
+                description: Decimal as a string.
+              normalisationVersion:
+                type:
+                - integer
+                - 'null'
+            required:
+            - keySetVersion
+            - kind
+            - rawQuarters
+            - normalised
+            - normalisationVersion
+        diff:
+          type: array
+          items:
+            $ref: '#/components/schemas/KeyDiffItem'
+      required:
+      - candidateId
+      - from
+      - to
+      - versions
+      - diff
+  responses:
+    InvalidRequest:
+      description: Request body or parameters failed validation (`invalid_request`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationError'
+    Unauthenticated:
+      description: Missing, malformed or expired bearer token.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AuthError'
+    Forbidden:
+      description: Authenticated, but the role (or, for candidates, the id) is not allowed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AuthError'
+    FaultsDisabled:
+      description: '`not_found` when FAULTS_ENABLED is not `true`. Unlike 401 and 403 this is answered before the role check, to any authenticated
+        caller.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AuthError'
+    NotFoundBody:
+      description: Unknown id or malformed id (`not_found`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+    Internal:
+      description: Unhandled error (`internal`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
