@@ -1,0 +1,5 @@
+# Assessment brief (not ours to publish)
+*.pdf
+node_modules/
+dist/
+.env
