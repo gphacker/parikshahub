@@ -51,6 +51,33 @@ describe('settle', () => {
     expect(await count(sql`SELECT count(*) n FROM payments.outbox WHERE envelope->>'type' = 'fee.paid' AND envelope->>'aggregateId' = ${applicantId}`)).toBe(1);
   });
 
+  it('alarms when the gateway captures an expired intent after another intent was paid', async () => {
+    const applicantId = newApplicantId();
+    await publishRegistered(applicantId);
+    await until(async () => (await count(sql`SELECT count(*) n FROM payments.fee_account WHERE applicant_id = ${applicantId}`)) === 1);
+    const paid = await openIntent(applicantId);
+    await sleep(300);
+    await settle(stack.svc.deps, paid);
+    const late = await openIntent(applicantId);
+    await sleep(300);
+    await stack.svc.db.execute(sql`UPDATE payments.intent SET status = 'EXPIRED' WHERE intent_id = ${late}`);
+    await settle(stack.svc.deps, late);
+    expect(await count(sql`SELECT count(*) n FROM payments.alarm WHERE kind = 'double_capture' AND detail->>'intentId' = ${late}`)).toBe(1);
+    expect(await count(sql`SELECT count(*) n FROM payments.outbox WHERE envelope->>'type' = 'fee.paid' AND envelope->>'aggregateId' = ${applicantId}`)).toBe(1);
+  });
+
+  it('pays the fee when the gateway captures an expired intent and nothing else was paid', async () => {
+    const applicantId = newApplicantId();
+    await publishRegistered(applicantId);
+    await until(async () => (await count(sql`SELECT count(*) n FROM payments.fee_account WHERE applicant_id = ${applicantId}`)) === 1);
+    const late = await openIntent(applicantId);
+    await sleep(300);
+    await stack.svc.db.execute(sql`UPDATE payments.intent SET status = 'EXPIRED' WHERE intent_id = ${late}`);
+    await settle(stack.svc.deps, late);
+    expect(await count(sql`SELECT count(*) n FROM payments.fee_account WHERE applicant_id = ${applicantId} AND status = 'PAID'`)).toBe(1);
+    expect(await count(sql`SELECT count(*) n FROM payments.intent WHERE intent_id = ${late} AND status = 'PAID'`)).toBe(1);
+  });
+
   it('leaves the intent pending while the gateway says PENDING', async () => {
     const applicantId = newApplicantId();
     await publishRegistered(applicantId);
