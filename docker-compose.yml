@@ -16,9 +16,15 @@ x-infra-deps: &infra-deps
   s3-init: { condition: service_completed_successfully }
   secrets-init: { condition: service_completed_successfully }
 
-x-app: &app
+# One image for every Node service. Only `registration` builds it: when several services build the same tag in
+# parallel each build gets its own image id, and the next compose command then recreates every container (killing
+# the one-shot demo seed mid-run). Everything else uses the tag and never tries to pull it.
+x-app-image: &app-image
   image: parikshahub-app:local
-  build: { context: ., dockerfile: docker/Dockerfile }
+  pull_policy: never
+
+x-app: &app
+  <<: *app-image
   restart: unless-stopped
   volumes:
     - secrets:/secrets:ro
@@ -32,6 +38,8 @@ x-app: &app
 services:
   registration:
     <<: *app
+    build: { context: ., dockerfile: docker/Dockerfile }
+    pull_policy: build
     command: ["node", "services/registration/dist/main.js"]
     environment:
       <<: *infra-env
@@ -122,8 +130,7 @@ services:
   # Scenario runner: `docker compose run --rm runner scenario 1 --seed 7` or `... runner test`.
   # Reads the database only as runner_ro; drives the system through its public/admin APIs.
   runner:
-    image: parikshahub-app:local
-    build: { context: ., dockerfile: docker/Dockerfile }
+    <<: *app-image
     profiles: ["tools"]
     entrypoint: ["node", "runner/dist/cli.js"]
     volumes:
@@ -160,8 +167,7 @@ services:
   # One-shot demo data on `docker compose up`: 5 000 applicants through allocation, admit cards, sheets and two keys.
   # Idempotent (skips once the exam has an active allocation). Watch it with `docker compose logs -f seed`.
   seed:
-    image: parikshahub-app:local
-    build: { context: ., dockerfile: docker/Dockerfile }
+    <<: *app-image
     entrypoint: ["node", "runner/dist/cli.js", "demo-seed", "--scale", "5000"]
     restart: "no"
     volumes:
