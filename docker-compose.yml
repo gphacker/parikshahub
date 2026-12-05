@@ -55,6 +55,29 @@ services:
       <<: *infra-env
       SERVICE_NAME: gateway-sim
 
+  # Scenario runner: `docker compose run --rm runner scenario 1 --seed 7` or `... runner test`.
+  # Reads the database only as runner_ro; drives the system through its public/admin APIs.
+  runner:
+    image: parikshahub-app:local
+    build: { context: ., dockerfile: docker/Dockerfile }
+    profiles: ["tools"]
+    entrypoint: ["node", "runner/dist/cli.js"]
+    volumes:
+      - secrets:/secrets:ro
+    environment:
+      <<: *infra-env
+      SERVICE_NAME: runner
+      DATABASE_URL: postgres://runner_ro:runner_ro@postgres:5432/ph
+      REGISTRATION_URL: http://registration:3000
+      PAYMENTS_URL: http://payments:3000
+      GATEWAY_SIM_URL: http://gateway-sim:3000
+      TEST_ADMIN_DATABASE_URL: postgres://ph_admin:${PG_ADMIN_PASSWORD:-ph-admin-local-only}@postgres:5432/ph_test
+      TEST_REDIS_URL: redis://redis:6379/1
+    depends_on:
+      registration: { condition: service_healthy }
+      payments: { condition: service_healthy }
+      gateway-sim: { condition: service_healthy }
+
   postgres:
     image: postgres:16-alpine
     environment:

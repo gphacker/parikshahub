@@ -1,0 +1,47 @@
+import { openCtx, type Ctx } from '../ctx.js';
+import { INVARIANTS } from '../invariants/index.js';
+import { s01 } from './s01-payment-duplicate-callback.js';
+import type { InvariantResult, Scenario } from './types.js';
+
+export type { InvariantResult, Scenario } from './types.js';
+
+export const SCENARIOS: ReadonlyMap<number, Scenario> = new Map([s01].map((s) => [s.id, s]));
+
+/** Clock and simulator faults are global: every scenario starts and ends with them cleared. */
+async function resetWorld(ctx: Ctx): Promise<void> {
+  await ctx.clock.reset();
+  await ctx.sims.gateway.clearFaults();
+}
+
+export async function runScenario(id: number, { seed, scale }: { seed: number; scale?: number }): Promise<InvariantResult[]> {
+  const scenario = SCENARIOS.get(id);
+  if (!scenario) throw new Error(`unknown scenario ${id}; known: ${[...SCENARIOS.keys()].join(', ')}`);
+  const { ctx, close } = await openCtx(id, { seed, scale: scale ?? scenario.defaultScale });
+  try {
+    await resetWorld(ctx);
+    let runError: unknown;
+    try {
+      await scenario.run(ctx);
+    } catch (err) {
+      runError = err;
+    } finally {
+      await resetWorld(ctx);
+    }
+    const results: InvariantResult[] = [];
+    if (runError) {
+      results.push({ scenario: id, invariant: 'run', title: scenario.title, ok: false, details: [String(runError instanceof Error ? runError.message : runError)] });
+    }
+    for (const invId of scenario.invariants) {
+      const inv = INVARIANTS.get(invId);
+      if (!inv) {
+        results.push({ scenario: id, invariant: invId, title: 'unknown invariant', ok: false, details: ['not implemented'] });
+        continue;
+      }
+      const outcome = await inv.check(ctx).catch((err: unknown) => ({ ok: false, details: [`check failed: ${String(err)}`] }));
+      results.push({ scenario: id, invariant: invId, title: inv.title, ...outcome });
+    }
+    return results;
+  } finally {
+    await close();
+  }
+}

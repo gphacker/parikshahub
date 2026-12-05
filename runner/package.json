@@ -1,0 +1,19 @@
+{
+  "name": "runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests --exclude '**/*.e2e.test.ts'",
+    "e2e": "vitest run test/scenarios.e2e.test.ts"
+  },
+  "dependencies": {
+    "@ph/shared": "workspace:^",
+    "ioredis": "^5.11.1",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}

@@ -67,6 +67,22 @@ importers:
         specifier: '7'
         version: 7.3.2
 
+  runner:
+    dependencies:
+      '@ph/shared':
+        specifier: workspace:^
+        version: link:../packages/shared
+      ioredis:
+        specifier: ^5.11.1
+        version: 5.11.1
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+
   services/payments:
     dependencies:
       '@ph/shared':
