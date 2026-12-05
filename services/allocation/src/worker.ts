@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import { beforeJob, createWorker, logger, QUEUES, redisConnection, type Clock, type Db } from '@ph/shared';
 import { allocate } from './algorithm/allocate.js';
@@ -14,6 +14,19 @@ const MAX_STORED_REASONS = 100;
 export interface WorkerDeps {
   db: Db;
   clock: Clock;
+}
+
+/** A run whose job used all its retries ends FAILED with a reason instead of staying RUNNING forever. */
+export async function failRunOnExhausted(db: Db, job: { data: { runId?: string } }, err: Error): Promise<void> {
+  const runId = job.data?.runId;
+  if (!runId) return;
+  const reason = `job_failed_after_retries: ${err.message}`.slice(0, 500);
+  const failed = await db
+    .update(run)
+    .set({ status: 'FAILED', reasons: [reason] })
+    .where(and(eq(run.runId, runId), inArray(run.status, ['QUEUED', 'RUNNING', 'WRITTEN'])))
+    .returning({ runId: run.runId });
+  if (failed.length) logger.error({ alert: true, runId, reason }, 'allocation run failed after retries');
 }
 
 export interface ProcessOptions {
@@ -113,6 +126,7 @@ export function startWorker(deps: WorkerDeps & { redis: Redis }, opts: { seatBat
     connection,
     redis: deps.redis,
     exit: opts.exit,
+    onExhausted: (job, err) => failRunOnExhausted(deps.db, job, err),
   });
   return {
     async stop() {

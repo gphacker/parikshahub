@@ -1,12 +1,13 @@
 import { eq, and, sql } from 'drizzle-orm';
 import type { Queue } from 'bullmq';
-import { logger, type Db } from '@ph/shared';
+import { logger, retryFailed, type Db } from '@ph/shared';
 import { generationRun } from './db/schema.js';
 import { enqueuePending } from './runs.js';
 
 /** Keeps QUEUED runs moving: re-enqueues PENDING cards (same job ids) and closes runs with none left. */
 export async function reconcileOnce(db: Db, queue: Queue): Promise<void> {
   const queued = await db.select().from(generationRun).where(eq(generationRun.status, 'QUEUED'));
+  if (queued.length) await retryFailed(queue);
   for (const run of queued) {
     const enqueued = await enqueuePending(db, queue, run.allocationVersion);
     if (enqueued === 0) {

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { makeEnvelope, setFault, signToken, STREAMS, type Clock } from '@ph/shared';
 import { start, type Started } from '../src/app.js';
 import { demoCentres, ensureDemoCentres } from '../src/demoCentres.js';
+import { failRunOnExhausted } from '../src/worker.js';
 
 const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379');
 const realClock: Clock = { now: () => new Date(), set: async () => {}, close: async () => {} };
@@ -164,5 +165,15 @@ describe('demo centres', () => {
 
     const [row] = await rows<{ n: string }>(sql`SELECT count(*) AS n FROM allocation.centre_shift`);
     expect(Number(row!.n)).toBe(demoCentres().length);
+  });
+});
+
+describe('retry exhaustion', () => {
+  it('marks a running allocation run FAILED with a reason when its job runs out of retries', async () => {
+    const runId = '00000000-0000-4000-8000-0000000000a1';
+    await svc.db.execute(sql`INSERT INTO allocation.run (run_id, mode, status, created_at) VALUES (${runId}, 'FINALISE', 'RUNNING', now())`);
+    await failRunOnExhausted(svc.db, { data: { runId } }, new Error('postgres unavailable'));
+    const [r] = await rows<{ status: string; reasons: string[] }>(sql`SELECT status, reasons FROM allocation.run WHERE run_id = ${runId}`);
+    expect(r).toEqual({ status: 'FAILED', reasons: ['job_failed_after_retries: postgres unavailable'] });
   });
 });

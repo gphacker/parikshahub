@@ -1,7 +1,7 @@
 import { Redis } from 'ioredis';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { afterAll, describe, expect, it } from 'vitest';
-import { createQueue, createWorker, enqueue, redisConnection, setFault } from '@ph/shared';
+import { createQueue, createWorker, enqueue, redisConnection, retryFailed, setFault } from '@ph/shared';
 
 const connection = redisConnection();
 const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379');
@@ -28,6 +28,40 @@ describe('queues', () => {
     await enqueue(q, 'card', { a: 1 }, { jobId: 'card:A1:1:1' });
     const counts = await q.getJobCounts('waiting', 'delayed', 'active');
     expect(counts.waiting + counts.delayed + counts.active).toBe(1);
+    await q.obliterate({ force: true });
+    await q.close();
+  });
+
+  it('retryFailed puts a dead-lettered job back so its jobId runs again', async () => {
+    const name = unique();
+    const q = createQueue(name, connection);
+    let attempts = 0;
+    const w = createWorker(name, async () => {
+      attempts++;
+      if (attempts === 1) throw new UnrecoverableError('storage outage');
+    }, { workerName: 'w-revive', connection, redis });
+    await enqueue(q, 'card', {}, { jobId: 'card:A1:1:1' });
+    await until(async () => (await q.getJobCounts('failed')).failed === 1);
+    await enqueue(q, 'card', {}, { jobId: 'card:A1:1:1' }); // ignored by BullMQ: the id sits in the failed set
+    expect(await retryFailed(q)).toBe(1);
+    await until(async () => (await q.getJobCounts('completed')).completed === 1);
+    expect(attempts).toBe(2);
+    await w.close();
+    await q.obliterate({ force: true });
+    await q.close();
+  });
+
+  it('calls onExhausted once a job has no attempts left', async () => {
+    const name = unique();
+    const q = createQueue(name, connection);
+    const exhausted: Array<[string, string]> = [];
+    const w = createWorker(name, async () => {
+      throw new UnrecoverableError('corrupt input');
+    }, { workerName: 'w-exhaust', connection, redis, onExhausted: async (job, err) => void exhausted.push([job.name, err.message]) });
+    await enqueue(q, 'chunk', {}, { jobId: 'chunk:r1:0' });
+    await until(() => exhausted.length === 1);
+    expect(exhausted).toEqual([['chunk', 'corrupt input']]);
+    await w.close();
     await q.obliterate({ force: true });
     await q.close();
   });

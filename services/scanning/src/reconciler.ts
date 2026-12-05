@@ -1,6 +1,6 @@
 import { and, eq, lt } from 'drizzle-orm';
 import type { Queue } from 'bullmq';
-import { logger, type Clock, type Db } from '@ph/shared';
+import { logger, retryFailed, type Clock, type Db } from '@ph/shared';
 import { sheet } from './db/schema.js';
 import { enqueueRead } from './jobs.js';
 
@@ -14,7 +14,9 @@ export async function reconcileOnce(db: Db, clock: Clock, queue: Queue): Promise
     .select({ sheetId: sheet.sheetId, sha256: sheet.sha256 })
     .from(sheet)
     .where(and(eq(sheet.status, 'RECEIVED'), lt(sheet.receivedAt, before)))
+    .orderBy(sheet.receivedAt)
     .limit(BATCH);
+  if (stuck.length) await retryFailed(queue);
   for (const s of stuck) await enqueueRead(queue, s.sheetId, s.sha256);
   if (stuck.length) logger.warn({ count: stuck.length }, 're-enqueued stuck sheets');
   return stuck.length;
