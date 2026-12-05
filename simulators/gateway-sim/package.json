@@ -1,0 +1,22 @@
+{
+  "name": "gateway-sim",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@ph/shared": "workspace:^",
+    "express": "5",
+    "ioredis": "5",
+    "zod": "3"
+  },
+  "devDependencies": {
+    "@types/express": "5",
+    "@types/supertest": "6",
+    "supertest": "7"
+  }
+}
