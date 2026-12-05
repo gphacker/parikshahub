@@ -249,7 +249,8 @@ The demo flow (sign in, admit card, marks history) is covered by `runner/test/de
 - **Some events have no consumer yet:** `admitcard.generated`, `sheet.unreadable`, `sheet.duplicate_detected`, `key.published` and `marks.recomputed`. They are published for the Strong-level features: notifications, the review queue and results.
 - **Event projection is the slowest stage at full scale.** About 730–1 400 events/s per service, so seeding 9 lakh applicants takes about 21 minutes. Batching the inbox would fix this.
 - **Admit-card throughput scales sub-linearly,** because the workers share Postgres and S3 writes. 9 lakh cards take about 100 minutes with 4 workers.
-- **The login route has no rate limit.** It belongs at the edge (nginx `limit_req`) before any public deployment.
+- **Sign-in is throttled only per client address** at the edge (10 a minute, burst 5, then 429), because candidates sign in with their date of birth. A distributed guesser is not stopped; a real deployment would add OTP sign-in.
+- **A second sheet for a candidate is parked, not reviewed in-app.** It fails loudly and lands in the `events:dlq` stream with an alert; the review queue that would resolve it is a Strong-level feature.
 - **A hub can upload a sheet into any batch** whose manifest lists it. Batch ownership by hub is not checked on sheet upload.
 - **Allocation has no queued-run reconciler.** If the enqueue fails right after a run row is written, the run stays `QUEUED` until it is started again. Admit-cards, scanning and scoring do have reconcilers.
 - **hub-sim keeps runs in memory.** A hub-sim restart forgets in-flight uploads; scanning remains the system of record.

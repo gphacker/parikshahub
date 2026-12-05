@@ -62,7 +62,7 @@ Every log line is JSON (pino) and carries `service`, `correlationId` and, where 
 - **Locked down in production:**
   - `FAULTS_ENABLED=false`, which turns off the clock override and fault switches;
   - demo accounts disabled;
-  - rate limiting at the edge on `/api/registration/auth/login`.
+  - rate limiting on `/api/registration/auth/login` (already on at the edge: 10 a minute per address, burst 5); add OTP sign-in.
 - **Edge:** the nginx edge becomes a load balancer plus CDN for the static UI.
 
 ## 5. Rough monthly cost (planned deployment, India region)
