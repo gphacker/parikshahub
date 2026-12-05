@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "parikshahub-local",
+      "credentials": [{ "accessKey": "ph-s3", "secretKey": "ph-s3-local-only" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

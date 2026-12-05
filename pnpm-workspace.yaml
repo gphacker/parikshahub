@@ -1,0 +1,6 @@
+packages:
+  - packages/*
+  - services/*
+  - simulators/*
+  - runner
+  - web

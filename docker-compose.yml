@@ -1,0 +1,96 @@
+name: parikshahub
+
+# Local/demo credentials only. Generated keys (JWT, HMAC, QR) live in the "secrets" volume.
+x-infra-env: &infra-env
+  REDIS_URL: redis://redis:6379
+  S3_ENDPOINT: http://s3:8333
+  S3_ACCESS_KEY: ph-s3
+  S3_SECRET_KEY: ph-s3-local-only
+  SECRETS_DIR: /secrets
+  FAULTS_ENABLED: ${FAULTS_ENABLED:-true}
+
+x-infra-deps: &infra-deps
+  postgres: { condition: service_healthy }
+  redis: { condition: service_healthy }
+  s3-init: { condition: service_completed_successfully }
+  secrets-init: { condition: service_completed_successfully }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ph
+      POSTGRES_USER: ph_admin
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:-ph-admin-local-only}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    command: ["postgres", "-c", "max_connections=300"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ph_admin -d ph"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # S3-compatible object store (SeaweedFS; MinIO no longer publishes community images).
+  s3:
+    image: chrislusf/seaweedfs:4.56
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json", "-volume.max=0"]
+    volumes:
+      - s3data:/data
+      - ./docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9333/cluster/status >/dev/null && wget -qO- http://127.0.0.1:8333/healthz >/dev/null"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  s3-init:
+    image: chrislusf/seaweedfs:4.56
+    depends_on:
+      s3: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        for b in photos admit-cards sheets; do
+          echo "s3.bucket.create -name $$b" | weed shell -master=s3:9333 ;
+        done; echo "s3.bucket.list" | weed shell -master=s3:9333
+
+  secrets-init:
+    image: alpine:3.20
+    volumes:
+      - secrets:/secrets
+      - ./docker/secrets-init.sh:/secrets-init.sh:ro
+    command: ["/bin/sh", "/secrets-init.sh"]
+
+  # Development / test container: repo bind-mounted, Node 22 + pnpm. `docker compose run --rm dev <cmd>`
+  dev:
+    profiles: ["tools"]
+    build: { context: ., dockerfile: docker/Dockerfile.dev }
+    user: "${UID:-1000}:${GID:-1000}"
+    working_dir: /repo
+    volumes:
+      - .:/repo
+      - secrets:/secrets:ro
+    environment:
+      <<: *infra-env
+      HOME: /tmp
+      TEST_ADMIN_DATABASE_URL: postgres://ph_admin:${PG_ADMIN_PASSWORD:-ph-admin-local-only}@postgres:5432/ph
+    depends_on: *infra-deps
+
+volumes:
+  pgdata:
+  redisdata:
+  s3data:
+  secrets:
