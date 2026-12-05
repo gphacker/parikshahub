@@ -10,3 +10,8 @@ export * from './db.js';
 export * from './outbox.js';
 export * from './relay.js';
 export * from './consumer.js';
+export * from './faults.js';
+export * from './queues.js';
+export * from './auth.js';
+export * from './http.js';
+export * from './s3.js';
