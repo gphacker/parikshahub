@@ -9,11 +9,11 @@ export interface Ctx {
   seed: number;
   scale: number;
   rand: () => number;
-  api: { registration: ServiceClient; payments: ServiceClient; allocation: ServiceClient };
-  sims: { gateway: SimClient };
+  api: { registration: ServiceClient; payments: ServiceClient; allocation: ServiceClient; scoring: ServiceClient };
+  sims: { gateway: SimClient; hub: SimClient };
   db: pg.Pool;
   clock: { set(o: ClockOverride): Promise<void>; advance(ms: number): Promise<void>; reset(): Promise<void> };
-  faults: { crashAfter(worker: string, n: number | null): Promise<void> };
+  faults: { crashAfter(worker: string, n: number | null): Promise<void>; armed(worker: string): Promise<boolean> };
   waitFor<T>(label: string, fn: () => Promise<T | undefined>, timeoutMs?: number): Promise<T>;
   sleep(ms: number): Promise<void>;
   log: typeof logger;
@@ -83,6 +83,7 @@ export async function openCtx(scenarioId: number, { seed, scale }: { seed: numbe
     registration: serviceClient(requireEnv('REGISTRATION_URL'), { correlationId, token }),
     payments: serviceClient(requireEnv('PAYMENTS_URL'), { correlationId, token }),
     allocation: serviceClient(requireEnv('ALLOCATION_URL'), { correlationId, token }),
+    scoring: serviceClient(requireEnv('SCORING_URL'), { correlationId, token }),
   };
   const login = expectStatus(await api.registration.request<{ token: string }>('POST', '/auth/login', OPS_USER), [200], 'ops login');
   opsToken = login.body.token;
@@ -93,7 +94,7 @@ export async function openCtx(scenarioId: number, { seed, scale }: { seed: numbe
     scale,
     rand: mulberry32(seed),
     api,
-    sims: { gateway: simClient(requireEnv('GATEWAY_SIM_URL'), correlationId) },
+    sims: { gateway: simClient(requireEnv('GATEWAY_SIM_URL'), correlationId), hub: simClient(requireEnv('HUB_SIM_URL'), correlationId) },
     db,
     clock: {
       set: (o) => clock.set(o),
@@ -103,7 +104,10 @@ export async function openCtx(scenarioId: number, { seed, scale }: { seed: numbe
       },
       reset: () => clock.set(null),
     },
-    faults: { crashAfter: (worker, n) => setFault(redis, worker, n) },
+    faults: {
+      crashAfter: (worker, n) => setFault(redis, worker, n),
+      armed: async (worker) => (await redis.exists(`fault:${worker}:crashAfterN`)) === 1,
+    },
     waitFor,
     sleep,
     log: logger.child({ scenario: scenarioId, seed }),

@@ -17,3 +17,4 @@ export * from './http.js';
 export * from './s3.js';
 export * from './catalog.js';
 export * from './bootstrap.js';
+export * from './seatHash.js';

@@ -29,4 +29,4 @@ export interface SeatOut {
 
 export type AllocationResult = { ok: true; seats: SeatOut[]; outputHash: string } | { ok: false; reasons: string[] };
 
-export const ALGORITHM_VERSION = 'alloc-v1';
+export { ALLOCATION_ALGORITHM_VERSION as ALGORITHM_VERSION } from '@ph/shared';

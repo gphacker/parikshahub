@@ -64,6 +64,54 @@ services:
       SERVICE_NAME: allocation-worker
       DATABASE_URL: postgres://allocation_svc:allocation_svc@postgres:5432/ph
 
+  admit-cards:
+    <<: *app
+    command: ["node", "services/admit-cards/dist/main.js"]
+    environment:
+      <<: *infra-env
+      SERVICE_NAME: admit-cards
+      DATABASE_URL: postgres://admitcards_svc:admitcards_svc@postgres:5432/ph
+
+  admitcard-worker:
+    <<: *app
+    command: ["node", "services/admit-cards/dist/main.js", "worker"]
+    environment:
+      <<: *infra-env
+      SERVICE_NAME: admitcard-worker
+      DATABASE_URL: postgres://admitcards_svc:admitcards_svc@postgres:5432/ph
+
+  scanning:
+    <<: *app
+    command: ["node", "services/scanning/dist/main.js"]
+    environment:
+      <<: *infra-env
+      SERVICE_NAME: scanning
+      DATABASE_URL: postgres://scanning_svc:scanning_svc@postgres:5432/ph
+
+  ingest-worker:
+    <<: *app
+    command: ["node", "services/scanning/dist/main.js", "worker"]
+    environment:
+      <<: *infra-env
+      SERVICE_NAME: ingest-worker
+      DATABASE_URL: postgres://scanning_svc:scanning_svc@postgres:5432/ph
+
+  scoring:
+    <<: *app
+    command: ["node", "services/scoring/dist/main.js"]
+    environment:
+      <<: *infra-env
+      SERVICE_NAME: scoring
+      DATABASE_URL: postgres://scoring_svc:scoring_svc@postgres:5432/ph
+
+  scoring-worker:
+    <<: *app
+    command: ["node", "services/scoring/dist/main.js", "worker"]
+    environment:
+      <<: *infra-env
+      SERVICE_NAME: scoring-worker
+      DATABASE_URL: postgres://scoring_svc:scoring_svc@postgres:5432/ph
+
   gateway-sim:
     <<: *app
     command: ["node", "simulators/gateway-sim/dist/main.js"]
@@ -88,6 +136,8 @@ services:
       PAYMENTS_URL: http://payments:3000
       GATEWAY_SIM_URL: http://gateway-sim:3000
       ALLOCATION_URL: http://allocation:3000
+      HUB_SIM_URL: http://hub-sim:3000
+      SCORING_URL: http://scoring:3000
       TEST_ADMIN_DATABASE_URL: postgres://ph_admin:${PG_ADMIN_PASSWORD:-ph-admin-local-only}@postgres:5432/ph_test
       TEST_REDIS_URL: redis://redis:6379/1
     depends_on:
@@ -96,6 +146,22 @@ services:
       gateway-sim: { condition: service_healthy }
       allocation: { condition: service_healthy }
       allocation-worker: { condition: service_healthy }
+      admit-cards: { condition: service_healthy }
+      admitcard-worker: { condition: service_healthy }
+      scanning: { condition: service_healthy }
+      ingest-worker: { condition: service_healthy }
+      hub-sim: { condition: service_healthy }
+      scoring: { condition: service_healthy }
+      scoring-worker: { condition: service_healthy }
+
+  hub-sim:
+    <<: *app
+    command: ["node", "simulators/hub-sim/dist/main.js"]
+    environment:
+      <<: *infra-env
+      SERVICE_NAME: hub-sim
+      REGISTRATION_URL: http://registration:3000
+      SCANNING_URL: http://scanning:3000
 
   postgres:
     image: postgres:16-alpine

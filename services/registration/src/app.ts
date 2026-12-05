@@ -18,6 +18,7 @@ const STAFF = [
   { username: 'ops', role: 'ops', subject: 'ops', password: process.env.DEMO_OPS_PASSWORD ?? 'ops-demo' },
   { username: 'admin', role: 'board-admin', subject: 'admin', password: process.env.DEMO_ADMIN_PASSWORD ?? 'admin-demo' },
   { username: 'hub01', role: 'hub', subject: 'HUB01', password: process.env.DEMO_HUB_PASSWORD ?? 'hub-demo' },
+  { username: 'hub02', role: 'hub', subject: 'HUB02', password: process.env.DEMO_HUB_PASSWORD ?? 'hub-demo' },
   { username: 'dept01', role: 'department', subject: 'DEPT01', password: process.env.DEMO_DEPT_PASSWORD ?? 'dept-demo' },
 ];
 

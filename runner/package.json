@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@ph/shared": "workspace:^",
+    "@ph/sheet-codec": "workspace:^",
     "ioredis": "^5.11.1",
     "pg": "^8.23.1"
   },
