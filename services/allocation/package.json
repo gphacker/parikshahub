@@ -1,0 +1,17 @@
+{
+  "name": "allocation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@ph/shared": "workspace:^"
+  },
+  "devDependencies": {
+    "fast-check": "^4.3.0"
+  }
+}
