@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEMO_CANDIDATE, DEMO_DOB } from '../src/demo.js';
 
 const EDGE = process.env.EDGE_URL ?? 'http://edge:80';
+const LOGIN_GUESSES = 30;
 
 async function json<T>(path: string, init: RequestInit = {}): Promise<{ status: number; body: T }> {
   const res = await fetch(`${EDGE}${path}`, { ...init, headers: { 'content-type': 'application/json', ...init.headers } });
@@ -33,5 +34,19 @@ describe('demo deployment through the edge', () => {
       { kind: 'PROVISIONAL', rawQuarters: expect.any(Number) },
       { kind: 'REVISED', rawQuarters: expect.any(Number) },
     ]);
+  });
+
+  // Last in this file: it fills this address's sign-in allowance for about a minute.
+  it('throttles repeated sign-in attempts from one address (429) so dates of birth cannot be guessed', async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < LOGIN_GUESSES; i++) {
+      const res = await json<{ error: string }>('/api/registration/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ username: DEMO_CANDIDATE, password: `1900-01-${String((i % 28) + 1).padStart(2, '0')}` }),
+      });
+      statuses.push(res.status);
+    }
+    expect(new Set(statuses)).toEqual(new Set([401, 429]));
+    expect(statuses.filter((s) => s === 429).length).toBeGreaterThan(LOGIN_GUESSES / 2);
   });
 });

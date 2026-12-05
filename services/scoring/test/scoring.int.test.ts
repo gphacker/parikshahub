@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { makeEnvelope, setFault, signToken, STREAMS, type Clock, type SheetRead } from '@ph/shared';
 import { demoAnswerKey } from '@ph/sheet-codec';
 import { start, type Started } from '../src/app.js';
-import { WORKER_NAME } from '../src/worker.js';
+import { failRunOnExhausted, WORKER_NAME } from '../src/worker.js';
+import { handlers } from '../src/handlers.js';
 
 const redis = new Redis(process.env.REDIS_URL ?? 'redis://redis:6379');
 const realClock: Clock = { now: () => new Date(), set: async () => {}, close: async () => {} };
@@ -159,5 +160,34 @@ describe('key sets and recompute', () => {
     const res = await request(svc.app).get('/recompute-runs').set('Authorization', await ops()).expect(200);
     expect(res.body.runs.map((r: { keySetVersion: number }) => r.keySetVersion)).toEqual([3, 2, 1]);
     expect(res.body.runs[0]).toMatchObject({ status: 'FAILED', reason: 'zero_sd:shift_3' });
+  });
+});
+
+describe('sheet projection', () => {
+  it('rejects a second sheet for a candidate who already has one, keeping the first', async () => {
+    const first = sheets[0]!;
+    const misread: SheetRead = { ...first, sheetId: `${first.sheetId}-DUP` };
+    const env = makeEnvelope('sheet.read', 1, misread.sheetId, misread, realClock);
+    await expect(svc.db.transaction((tx) => handlers(svc.queue)['sheet.read']!(misread, env, tx))).rejects.toThrow(/sheet_conflict/);
+    const kept = await rows<{ sheet_id: string }>(sql`SELECT sheet_id FROM scoring.sheet_proj WHERE candidate_id = ${first.candidateId}`);
+    expect(kept).toEqual([{ sheet_id: first.sheetId }]);
+  });
+});
+
+describe('retry exhaustion', () => {
+  it('marks the run FAILED with a reason when one of its jobs runs out of retries', async () => {
+    const runId = '00000000-0000-4000-8000-0000000000e1';
+    await svc.db.execute(sql`INSERT INTO scoring.recompute_run (run_id, key_set_version, status, created_at) VALUES (${runId}, 990001, 'RESCORING', now())`);
+    await failRunOnExhausted(svc.db, { name: 'chunk', data: { runId, chunkIndex: 3 } }, new Error('s3 unavailable'));
+    const [run] = await rows<{ status: string; reason: string }>(sql`SELECT status, reason FROM scoring.recompute_run WHERE run_id = ${runId}`);
+    expect(run).toEqual({ status: 'FAILED', reason: 'chunk_failed_after_retries: s3 unavailable' });
+  });
+
+  it('leaves a finished run alone', async () => {
+    const runId = '00000000-0000-4000-8000-0000000000e2';
+    await svc.db.execute(sql`INSERT INTO scoring.recompute_run (run_id, key_set_version, status, created_at) VALUES (${runId}, 990002, 'DONE', now())`);
+    await failRunOnExhausted(svc.db, { name: 'normalise', data: { runId } }, new Error('late failure'));
+    const [run] = await rows<{ status: string }>(sql`SELECT status FROM scoring.recompute_run WHERE run_id = ${runId}`);
+    expect(run!.status).toBe('DONE');
   });
 });

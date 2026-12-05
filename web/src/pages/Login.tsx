@@ -3,6 +3,12 @@ import { ApiError, login, type Session } from '../api.js';
 
 type Props = { onLogin: (s: Session) => void };
 
+function signInError(err: unknown): string {
+  if (err instanceof ApiError && err.status === 401) return 'Those details did not match. Check your applicant ID and date of birth.';
+  if (err instanceof ApiError && err.status === 429) return 'Too many sign-in attempts. Wait a minute, then try again.';
+  return 'Could not sign in right now. Try again.';
+}
+
 export function Login({ onLogin }: Props) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -16,7 +22,7 @@ export function Login({ onLogin }: Props) {
     try {
       onLogin(await login(username.trim(), password));
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 401 ? 'Those details did not match. Check your applicant ID and date of birth.' : 'Could not sign in right now. Try again.');
+      setError(signInError(err));
     } finally {
       setIsBusy(false);
     }
