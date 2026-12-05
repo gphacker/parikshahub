@@ -67,8 +67,11 @@ export async function createGatewaySim({ redis }: { redis: Redis }): Promise<Gat
       const order = await redis.hgetall(K.order(orderId));
       const body = JSON.stringify({ orderId, gatewayTxnId: order.gatewayTxnId, status: 'SUCCESS', amountPaise: Number(order.amountPaise) });
       const f = await faults();
-      for (let i = 0; i < 1 + (f.duplicateCallback ?? 0); i++) await deliver(order.callbackUrl!, body);
       if (f.holdOneCallback) await redis.rpush(K.held, JSON.stringify({ url: order.callbackUrl, body }));
+      // Deliver in the background: a slow or dead merchant endpoint must not delay other captures.
+      void (async () => {
+        for (let i = 0; i < 1 + (f.duplicateCallback ?? 0); i++) await deliver(order.callbackUrl!, body);
+      })();
     }
   }
   let ticking = false;

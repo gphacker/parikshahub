@@ -1,0 +1,28 @@
+{
+  "name": "payments",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@ph/shared": "workspace:^",
+    "drizzle-orm": "~0.44.7",
+    "express": "^5.3.0",
+    "ioredis": "^5.11.1",
+    "pg": "^8.23.1",
+    "pngjs": "7",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/pg": "^8.23.1",
+    "@types/pngjs": "6",
+    "@types/supertest": "^6.0.3",
+    "drizzle-kit": "~0.31.11",
+    "supertest": "^7.3.2"
+  }
+}

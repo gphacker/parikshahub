@@ -67,6 +67,49 @@ importers:
         specifier: '7'
         version: 7.3.2
 
+  services/payments:
+    dependencies:
+      '@ph/shared':
+        specifier: workspace:^
+        version: link:../../packages/shared
+      drizzle-orm:
+        specifier: ~0.44.7
+        version: 0.44.7(@types/pg@8.23.1)(pg@8.23.1)
+      express:
+        specifier: ^5.3.0
+        version: 5.3.0
+      ioredis:
+        specifier: ^5.11.1
+        version: 5.11.1
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+      pngjs:
+        specifier: '7'
+        version: 7.0.0
+      zod:
+        specifier: ^3.25.76
+        version: 3.25.76
+    devDependencies:
+      '@types/express':
+        specifier: ^5.0.6
+        version: 5.0.6
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+      '@types/pngjs':
+        specifier: '6'
+        version: 6.0.5
+      '@types/supertest':
+        specifier: ^6.0.3
+        version: 6.0.3
+      drizzle-kit:
+        specifier: ~0.31.11
+        version: 0.31.11
+      supertest:
+        specifier: ^7.3.2
+        version: 7.3.2
+
   services/registration:
     dependencies:
       '@ph/shared':

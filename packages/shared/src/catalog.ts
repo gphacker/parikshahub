@@ -27,3 +27,11 @@ export const applicantRegisteredV1 = z.object({
 });
 export type ApplicantRegistered = z.infer<typeof applicantRegisteredV1>;
 defineEvent({ type: 'applicant.registered', versions: { 1: applicantRegisteredV1 } });
+
+export const feePaidV1 = z.object({ applicantId: z.string(), intentId: z.string(), amountPaise: z.number().int(), paidAt: z.string() });
+export type FeePaid = z.infer<typeof feePaidV1>;
+defineEvent({ type: 'fee.paid', versions: { 1: feePaidV1 } });
+
+export const feeWaivedV1 = z.object({ applicantId: z.string(), waivedAt: z.string() });
+export type FeeWaived = z.infer<typeof feeWaivedV1>;
+defineEvent({ type: 'fee.waived', versions: { 1: feeWaivedV1 } });
