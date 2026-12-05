@@ -15,7 +15,28 @@ x-infra-deps: &infra-deps
   s3-init: { condition: service_completed_successfully }
   secrets-init: { condition: service_completed_successfully }
 
+x-app: &app
+  image: parikshahub-app:local
+  build: { context: ., dockerfile: docker/Dockerfile }
+  restart: unless-stopped
+  volumes:
+    - secrets:/secrets:ro
+  depends_on: *infra-deps
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 3s
+    timeout: 3s
+    retries: 40
+
 services:
+  registration:
+    <<: *app
+    command: ["node", "services/registration/dist/main.js"]
+    environment:
+      <<: *infra-env
+      SERVICE_NAME: registration
+      DATABASE_URL: postgres://registration_svc:registration_svc@postgres:5432/ph
+
   postgres:
     image: postgres:16-alpine
     environment:

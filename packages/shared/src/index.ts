@@ -15,3 +15,5 @@ export * from './queues.js';
 export * from './auth.js';
 export * from './http.js';
 export * from './s3.js';
+export * from './catalog.js';
+export * from './bootstrap.js';
