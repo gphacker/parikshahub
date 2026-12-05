@@ -11,5 +11,5 @@ export default defineConfig({
       '@ph/sheet-codec': src('./packages/sheet-codec/src/index.ts'),
     },
   },
-  test: { testTimeout: 30_000, hookTimeout: 60_000, fileParallelism: false },
+  test: { testTimeout: 30_000, hookTimeout: 60_000, fileParallelism: false, env: { LOG_LEVEL: process.env.LOG_LEVEL ?? 'silent' } },
 });

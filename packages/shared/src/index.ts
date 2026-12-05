@@ -6,3 +6,7 @@ export * from './logger.js';
 export * from './rng.js';
 export * from './envelope.js';
 export * from './events.js';
+export * from './db.js';
+export * from './outbox.js';
+export * from './relay.js';
+export * from './consumer.js';
