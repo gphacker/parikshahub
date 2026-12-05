@@ -9,7 +9,7 @@ export interface Ctx {
   seed: number;
   scale: number;
   rand: () => number;
-  api: { registration: ServiceClient; payments: ServiceClient };
+  api: { registration: ServiceClient; payments: ServiceClient; allocation: ServiceClient };
   sims: { gateway: SimClient };
   db: pg.Pool;
   clock: { set(o: ClockOverride): Promise<void>; advance(ms: number): Promise<void>; reset(): Promise<void> };
@@ -82,6 +82,7 @@ export async function openCtx(scenarioId: number, { seed, scale }: { seed: numbe
   const api = {
     registration: serviceClient(requireEnv('REGISTRATION_URL'), { correlationId, token }),
     payments: serviceClient(requireEnv('PAYMENTS_URL'), { correlationId, token }),
+    allocation: serviceClient(requireEnv('ALLOCATION_URL'), { correlationId, token }),
   };
   const login = expectStatus(await api.registration.request<{ token: string }>('POST', '/auth/login', OPS_USER), [200], 'ops login');
   opsToken = login.body.token;

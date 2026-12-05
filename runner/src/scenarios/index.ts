@@ -1,11 +1,12 @@
 import { openCtx, type Ctx } from '../ctx.js';
 import { INVARIANTS } from '../invariants/index.js';
 import { s01 } from './s01-payment-duplicate-callback.js';
+import { s02 } from './s02-allocation.js';
 import type { InvariantResult, Scenario } from './types.js';
 
 export type { InvariantResult, Scenario } from './types.js';
 
-export const SCENARIOS: ReadonlyMap<number, Scenario> = new Map([s01].map((s) => [s.id, s]));
+export const SCENARIOS: ReadonlyMap<number, Scenario> = new Map([s01, s02].map((s) => [s.id, s]));
 
 /** Clock and simulator faults are global: every scenario starts and ends with them cleared. */
 async function resetWorld(ctx: Ctx): Promise<void> {

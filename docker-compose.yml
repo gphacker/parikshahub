@@ -48,6 +48,22 @@ services:
       GATEWAY_URL: http://gateway-sim:3000
       PAYMENTS_CALLBACK_BASE: http://payments:3000
 
+  allocation:
+    <<: *app
+    command: ["node", "services/allocation/dist/main.js"]
+    environment:
+      <<: *infra-env
+      SERVICE_NAME: allocation
+      DATABASE_URL: postgres://allocation_svc:allocation_svc@postgres:5432/ph
+
+  allocation-worker:
+    <<: *app
+    command: ["node", "services/allocation/dist/main.js", "worker"]
+    environment:
+      <<: *infra-env
+      SERVICE_NAME: allocation-worker
+      DATABASE_URL: postgres://allocation_svc:allocation_svc@postgres:5432/ph
+
   gateway-sim:
     <<: *app
     command: ["node", "simulators/gateway-sim/dist/main.js"]
@@ -71,12 +87,15 @@ services:
       REGISTRATION_URL: http://registration:3000
       PAYMENTS_URL: http://payments:3000
       GATEWAY_SIM_URL: http://gateway-sim:3000
+      ALLOCATION_URL: http://allocation:3000
       TEST_ADMIN_DATABASE_URL: postgres://ph_admin:${PG_ADMIN_PASSWORD:-ph-admin-local-only}@postgres:5432/ph_test
       TEST_REDIS_URL: redis://redis:6379/1
     depends_on:
       registration: { condition: service_healthy }
       payments: { condition: service_healthy }
       gateway-sim: { condition: service_healthy }
+      allocation: { condition: service_healthy }
+      allocation-worker: { condition: service_healthy }
 
   postgres:
     image: postgres:16-alpine
