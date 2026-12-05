@@ -11,6 +11,14 @@ export type { InvariantResult, Scenario } from './types.js';
 
 export const SCENARIOS: ReadonlyMap<number, Scenario> = new Map([s01, s02, s04, s07, s10].map((s) => [s.id, s]));
 
+/**
+ * The order `scenario all` runs in: smallest default scale first. Scenarios share the live stack, and allocation and
+ * admit cards cover everyone already on it, so running scenario 4 after scenario 2's 9 lakh would regenerate 9 lakh cards.
+ */
+export function allScenarioIds(): number[] {
+  return [...SCENARIOS.values()].sort((a, b) => a.defaultScale - b.defaultScale || a.id - b.id).map((s) => s.id);
+}
+
 /** Clock and simulator faults are global: every scenario starts and ends with them cleared. */
 async function resetWorld(ctx: Ctx): Promise<void> {
   await ctx.clock.reset();

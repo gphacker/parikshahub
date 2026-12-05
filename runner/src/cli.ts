@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { logger } from '@ph/shared';
 import { openCtx } from './ctx.js';
 import { DEMO_SCALE, demoSeed } from './demo.js';
-import { runScenario, SCENARIOS, type InvariantResult } from './scenarios/index.js';
+import { allScenarioIds, runScenario, type InvariantResult } from './scenarios/index.js';
 
 const USAGE = 'usage: runner scenario <n|all> [--seed 1] [--scale n] | runner test | runner demo-seed [--scale 5000]';
 const DEMO_SEED = 2026;
@@ -15,7 +15,7 @@ function printResults(results: InvariantResult[]): void {
 
 async function scenarioCommand(target: string | undefined, seed: number, scale: number | undefined): Promise<number> {
   if (!target) throw new Error(USAGE);
-  const ids = target === 'all' ? [...SCENARIOS.keys()] : [Number(target)];
+  const ids = target === 'all' ? allScenarioIds() : [Number(target)];
   if (ids.some((id) => !Number.isInteger(id))) throw new Error(USAGE);
   const all: InvariantResult[] = [];
   for (const id of ids) all.push(...(await runScenario(id, { seed, scale })));
