@@ -109,4 +109,4 @@ docker/                Dockerfiles, nginx config, Postgres roles, secrets init
 - [docs/operations.md](docs/operations.md): measured numbers, what breaks first, monitoring, cost
 - [Design spec](docs/superpowers/specs/2026-12-05-parikshahub-minimum-design.md) and [implementation plan](docs/superpowers/plans/2026-12-05-parikshahub-minimum.md)
 
-Walkthrough video: _link to be added_.
+Walkthrough video: [ParikshaHub walkthrough (Google Drive)](https://drive.google.com/file/d/1025j7Sj31CyUh1M2mobaL9nMA2u3jRhg/view?usp=drive_link).
